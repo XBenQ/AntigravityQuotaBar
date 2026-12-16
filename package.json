@@ -1,0 +1,19 @@
+{
+  "name": "antigravity-quota-bar",
+  "version": "1.5.0",
+  "description": "Antigravity 右上角零耗費模型用量監控 ＋ 台灣繁體中文化一鍵修復工具",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/quota-monitor.test.js",
+    "check": "node src/installer.js --check-syntax",
+    "status": "node src/installer.js --status",
+    "dry-run": "node src/installer.js --dry-run",
+    "repair": "node src/installer.js --repair",
+    "restore": "node src/installer.js --restore",
+    "recover-usage": "node src/usage-recovery.js",
+    "pack-share": "powershell -NoProfile -ExecutionPolicy Bypass -File src/package-share.ps1"
+  }
+}

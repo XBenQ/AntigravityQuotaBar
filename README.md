@@ -1,2 +1,143 @@
 # AntigravityQuotaBar
-Windows Google Antigravity 右上角零配額消耗模型用量監控 ＋ 完整台灣繁體中文化 ＋ 一鍵修復工具
+
+> 專為 **Windows 版 Google Antigravity** 打造的 **右上角零配額消耗模型用量監控 ＋ 完整台灣繁體中文化 ＋ 一鍵修復工具**
+
+![Version](https://img.shields.io/badge/version-v1.5.0-emerald)
+![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
+![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen)
+![ZeroQuotaCost](https://img.shields.io/badge/AI%20Quota%20Cost-0%20Tokens-success)
+![License](https://img.shields.io/badge/license-MIT-lightgrey)
+
+---
+
+## ✨ 專案簡介
+
+使用 Google Antigravity 時，常會遇到兩個痛點：
+1. **無法隨時掌握各模型剩餘額度**（`5h` 短窗／`7d` 每週限額），也不知道哪個對話最吃 Token。
+2. **官方介面為英文**，且每次 Antigravity 自動更新後，自訂中文化與外掛就會被覆蓋還原。
+
+**AntigravityQuotaBar** 以純 Node.js（零外部 npm 依賴）與 Shadow DOM 打造，直接在 Antigravity 右上角工具列無縫嵌入即時配額膠囊，並整合完整的台灣繁體中文化引擎與桌面一鍵修復捷徑；**全程唯讀查詢，保證 0 模型配額消耗**。
+
+---
+
+## 🚀 核心功能
+
+### 1. 右上角工具列即時配額監控（保證 0 額度消耗）
+- **雙軌唯讀機制**：
+  - **被動零請求同步**：靜默監聽 Antigravity 前端原本就會發出的 `GetUserStatus` / `RetrieveUserQuotaSummary` 回應，零額外負擔。
+  - **低頻／按需唯讀查詢**：僅連線本機回環 `127.0.0.1` 查詢狀態，**絕不發送任何 LLM 提示詞、0 Token、0 配額扣除**。
+- **智慧顯示與釘選**：自動追蹤目前對話框選用的模型；支援 **`📌 已釘選` 配額池置頂**、精簡／詳細樣式切換、`5h / 7d / 最緊縮` 視窗切換、自動同步頻率設定（`僅手動 / 1分 / 5分 / 10分`）與深淺色主題自適應。
+- **永遠浮於瀏覽器上層**：當右側開啟內建瀏覽器分頁時，自動透過宿主 `wcvZOrderController` 將瀏覽器圖層降回下層，面板與視窗絕不被遮擋。
+
+### 2. 左上角「📊 詳細資料」統計與永久封存
+- **每個對話明細**：統計各對話的輸入／快取／輸出／思考 Token、呼叫次數、快取命中率與估算等效 API 費用（USD / TWD），點擊卡片可展開各模型與子代理（`browser`、`research` 等）耗量拆解。
+- **歷史永久保存不遺失**：直接唯讀解碼本機 `~/.gemini/antigravity/conversations/*.db`（Protobuf）並以**嚴格單調合併（Monotonic Merge）**雙寫封存於 `%LOCALAPPDATA%\AntigravityQuotaBar\` 與 `data/`，突破 50 筆視窗限制，更新工具或 Antigravity 絕不清空紀錄。
+
+### 3. 💡 模型省量建議 ＋ 送出前省量檢查
+- **過往用量省量分析**：動態讀取您目前 Antigravity 版本實際可用的模型與支援思考強度（`Low / Medium / High / XHigh`），精準建議哪些高頻迭代或輕量對話可改用較省額度的模型／檔位，絕不推薦已下架模型。
+- **送出前省量檢查（預設開啟，可隨時關閉）**：送出訊息前於本機即時判斷（例如簡短確認卻開啟 `XHigh`），若太浪費會先彈窗建議「改用建議模型送出／照原模型送出／取消」，把高階額度留給真正困難的任務。
+
+### 4. 完整台灣繁體中文化 ＋ 桌面一鍵修復
+- 涵蓋主介面、設定頁（網路機密／環境變數／權限／討論串／Git Worktree）、原生頂部選單、系統匣、更新彈窗與遠端 SSH/WSL 提示，並隔離 `#agy-quota-bar-host` 避免 DOM 衝突。
+- 官方更新後只要**點兩下桌面捷徑**即可在數秒內自動備份新版原檔並無痛修復；亦可隨時一鍵還原回官方英文原版。
+
+---
+
+## 📦 安裝方式
+
+### 方式 A：把提示詞貼給 AI 助手，全自動安裝（推薦）
+1. 確認電腦已安裝 Windows 版 **Google Antigravity** 與 **Node.js v20 以上**（[nodejs.org](https://nodejs.org/) 下載預設 LTS 版）。
+2. 將本專案的 GitHub 網址搭配以下提示詞貼進您的 **Antigravity**（或其他 AI 助手）：
+
+```text
+請幫我安裝 Antigravity 右上角模型用量監控與繁體中文化工具：
+儲存庫網址：https://github.com/XBenQ/AntigravityQuotaBar
+
+請先讀取儲存庫裡的 AI_INSTALL_GUIDE.md，並嚴格依照裡面的步驟幫我檢查環境、下載到本機固定資料夾、完成語法與 --dry-run 隔離測試，並在我的桌面建立一鍵修復捷徑。
+（如果目前正在 Antigravity 內部對話執行，請勿直接關閉 Antigravity，建好捷徑後引導我點兩下桌面捷徑完成重啟套用即可。）
+```
+
+> AI 操作指南詳見：[AI_INSTALL_GUIDE.md](./AI_INSTALL_GUIDE.md)
+
+---
+
+### 方式 B：手動下載與一鍵執行
+1. 下載本儲存庫（點右上角 **`Code` → `Download ZIP`**）並**完整解壓縮**到電腦固定資料夾（例如 `D:\Tools\AntigravityQuotaBar`）。
+2. 點兩下執行 **`點兩下修復中文化與用量監控.bat`**，視窗開啟後按 **`Enter`**（會自動關閉並重啟 Antigravity，同時備份您的官方原版 `app.asar.bak`）。
+3. 點兩下 **`點兩下建立桌面捷徑.bat`**，在桌面建立專屬圖示捷徑，日後 Antigravity 官方更新時直接點兩下桌面捷徑即可快速修復。
+4. 完整圖文說明請見：[使用說明書_請先看我.txt](./使用說明書_請先看我.txt)。
+
+---
+
+## 🛠️ 開發者與維護常用指令
+
+```powershell
+# 唯讀檢查目前安裝與補丁狀態
+npm.cmd run status
+
+# 隔離乾跑測試（於系統暫存區模擬完整封裝與 vm.Script 檢查，絕不修改真實 Antigravity）
+npm.cmd run dry-run
+
+# 執行語法檢查與單元測試（15 項核心測試）
+npm.cmd run check
+npm.cmd test
+
+# 離線掃描本機 SQLite 歷史紀錄並雙重同步封存
+npm.cmd run recover-usage
+
+# 打包乾淨的分享用 ZIP（自動排除個人 data/、backups/ 與 logs/）
+npm.cmd run pack-share
+
+# 還原回官方英文原版 app.asar
+npm.cmd run restore
+```
+
+---
+
+## 📁 專案目錄結構
+
+```text
+AntigravityQuotaBar/
+├── src/
+│   ├── asar-utils.js              # 零相依 ASAR 讀寫與 SHA-256 校驗引擎
+│   ├── quota-parser.js            # 多視窗配額解析器（5h / 7d / 檔位折疊 / 已耗盡判定）
+│   ├── model-advisor.js           # 動態模型省量建議與送出前省量檢查引擎
+│   ├── usage-recovery.js          # SQLite / Protobuf 離線歷史搶救與單調合併模組
+│   ├── conversation-usage.js      # 按需唯讀對話明細統計與永久快取層
+│   ├── quota-monitor-main.js      # Electron 主行程 IPC 與 wcvZOrderController 置頂掛鉤
+│   ├── quota-monitor-renderer.js  # Shadow DOM 右上角膠囊、詳細視窗與送出攔截 UI
+│   ├── installer.js               # 兩階段乾淨組裝安裝器（含自動回滾）
+│   ├── create-shortcut.ps1        # GDI+ 多尺寸 .ico 圖示產生與桌面捷徑建立
+│   └── package-share.ps1          # 乾淨分享包一鍵打包腳本
+├── l10n/                          # 台灣繁體中文化引擎、字典與動態規則
+├── assets/                        # 專屬圖示與預覽圖
+├── test/quota-monitor.test.js     # 15 項核心單元測試
+├── AI_INSTALL_GUIDE.md            # AI 代理全自動安裝 SOP
+├── 使用說明書_請先看我.txt         # 繁體中文一般使用者操作手冊
+├── CHANGELOG.md                   # 完整版本更新歷史
+└── THIRD_PARTY_NOTICES.md         # 第三方與中文化詞庫致謝聲明
+```
+
+---
+
+## 📅 更新歷史摘要（詳細內容請見 [CHANGELOG.md](./CHANGELOG.md)）
+
+- **`v1.5.0`**（2026-12-16）：新增「送出前省量檢查」（攔截輕量提示使用高階模型並提供一鍵切換建議模型送出）；補齊朋友分享包一鍵打包、`點兩下建立桌面捷徑.bat` 與 `AI_INSTALL_GUIDE.md`。
+- **`v1.4.1`**（2026-12-14）：將背景子代理用量精準歸併回原對話名稱（消除編號對話、總 Token 100% 守恆）；掛鉤 `wcvZOrderController` 讓小工具面板與詳細視窗永遠浮於右側瀏覽器最上層。
+- **`v1.4.0`**（2026-12-14）：新增 SQLite / Protobuf 離線搶救與雙重永久封存機制，徹底解決更新後詳細紀錄消失問題；自動同步頻率調整為 `1 / 5 / 10 分`。
+- **`v1.3.0`**（2026-12-14）：已釘選配額池永遠置頂顯示；省量建議引擎動態鎖定現行版本可用模型與支援強度，絕不推薦已下架模型。
+- **`v1.2.0`**（2026-12-13）：相容 Antigravity `v2.40.0` `right-cluster` 排版修正右側遮擋；新增「💡 模型省量建議」引擎與第 3 分頁；補齊 `v2.40.0` 繁中詞條。
+- **`v1.1.0`**（2026-12-07）：新增詳細對話用量統計視窗與增量快取；全面補齊 `v2.38.0` 設定頁漏譯詞條。
+- **`v1.0.0`**（2026-12-07）：專案首次發布，實作零配額消耗雙軌監控、台灣繁體中文化與桌面一鍵修復捷徑。
+
+---
+
+## 🔒 隱私與安全保證
+- **純本機執行**：所有統計與中文化皆在您自己的電腦本地運行，無任何遠端遙測、無帳號密碼收集、無資料上傳。
+- **不消耗 AI 額度**：嚴格僅呼叫本機 `127.0.0.1` 唯讀狀態端點與讀取本機 SQLite，絕不觸發任何模型推論。
+- **可逆安全機制**：每次修改前必自動備份原版 `app.asar` 並驗證所有 JavaScript 語法，失敗自動回滾，隨時可還原回官方英文原版。
+
+---
+
+## 📄 授權與致謝
+本專案採用 [MIT License](./LICENSE) 授權。繁體中文化引擎與基礎詞庫之引用與改作說明請參閱 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。

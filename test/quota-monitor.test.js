@@ -1,0 +1,825 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const vm = require('vm');
+
+const parser = require('../src/quota-parser');
+const advisor = require('../src/model-advisor');
+const usageRecovery = require('../src/usage-recovery');
+const usage = require('../src/conversation-usage');
+const monitorMain = require('../src/quota-monitor-main');
+const installer = require('../src/installer');
+const { validateRuntimeRulesObject } = require('../l10n/src/rules_schema');
+
+const FIXED_NOW = Date.parse('2026-12-07T03:00:00+08:00');
+
+function createSampleResponses() {
+  return {
+    userStatusRes: {
+      userStatus: {
+        email: 'ben@example.com',
+        userTier: { id: 'pro', name: 'Google AI Pro' },
+        planStatus: { availablePromptCredits: 120 },
+        cascadeModelConfigData: {
+          defaultOverrideModelConfig: { label: 'Gemini 4 Neon (XHigh)' },
+          clientModelConfigs: [
+            {
+              label: 'Gemini 4 Neon (Low)',
+              modelOrAlias: { model: 'gemini-4-neon-low' },
+              quotaInfo: { remainingFraction: 0.82, resetTime: '2026-12-07T06:30:00+08:00' }
+            },
+            {
+              label: 'Gemini 4 Neon (XHigh)',
+              modelOrAlias: { model: 'gemini-4-neon-xhigh' },
+              quotaInfo: { remainingFraction: 0.82, resetTime: '2026-12-07T06:30:00+08:00' }
+            },
+            {
+              label: 'Claude Sonnet 5.5',
+              modelOrAlias: { model: 'claude-sonnet-5-5' },
+              // Protobuf 省略 remainingFraction=0 且存在未來 resetTime -> 應正確判為已耗盡 (0%)
+              quotaInfo: { resetTime: '2026-12-07T08:00:00+08:00' }
+            },
+            {
+              label: 'Gemini 4 Carbon',
+              modelOrAlias: { model: 'gemini-4-carbon' },
+              disabled: true,
+              // 無權限模型不應被判為 0% 已耗盡
+              quotaInfo: {}
+            }
+          ]
+        }
+      }
+    },
+    quotaSummaryRes: {
+      groups: [
+        {
+          groupId: 'gemini_main',
+          displayName: 'Gemini 主力配額池',
+          modelIds: ['gemini-4-neon-low', 'gemini-4-neon-xhigh'],
+          buckets: [
+            { bucketId: 'b5h', window: '5h', remainingFraction: 0.82, resetTime: '2026-12-07T06:30:00+08:00' },
+            { bucketId: 'b7d', window: 'weekly', remainingFraction: 0.45, resetTime: '2026-12-12T00:00:00+08:00' }
+          ]
+        },
+        {
+          groupId: '3p_pool',
+          displayName: 'Claude / 第三方共享池',
+          modelIds: ['claude-sonnet-5-5'],
+          buckets: [
+            { bucketId: 'c5h', window: '5h', resetTime: '2026-12-07T08:00:00+08:00' }
+          ]
+        }
+      ]
+    }
+  };
+}
+
+test('quota-parser 正確解析多視窗、摺疊檔位、區分已耗盡與無權限', () => {
+  const { userStatusRes, quotaSummaryRes } = createSampleResponses();
+  const snap = parser.buildQuotaSnapshot({ userStatusRes, quotaSummaryRes, nowMs: FIXED_NOW });
+
+  assert.equal(snap.ok, true);
+  assert.equal(snap.plan.planName, 'Google AI Pro');
+  assert.equal(snap.plan.availableCredits, 120);
+
+  // Gemini 4 Neon Low + XHigh 應摺疊為單一產品並保留兩個檔位
+  const neon = snap.models.find(m => m.productLabel === 'Gemini 4 Neon');
+  assert.ok(neon);
+  assert.deepEqual(neon.efforts, ['Low', 'XHigh']);
+  assert.equal(neon.percentText, '82%');
+
+  // Claude Sonnet 省略 fraction 且有未來 resetTime -> 0% 已耗盡
+  const claude = snap.models.find(m => m.productLabel === 'Claude Sonnet 5.5');
+  assert.ok(claude);
+  assert.equal(claude.remainingFraction, 0);
+  assert.equal(claude.isExhausted, true);
+  assert.equal(claude.percentText, '0%');
+  assert.equal(claude.level, 'exhausted');
+
+  // Carbon disabled -> 無權限，而非 0%
+  const carbon = snap.models.find(m => m.productLabel === 'Gemini 4 Carbon');
+  assert.ok(carbon);
+  assert.equal(carbon.noPermission, true);
+  assert.equal(carbon.remainingFraction, null);
+  assert.equal(carbon.percentText, '無權限');
+
+  // 主力池有 5h (82%) 和 7d (45%)，自動模式應挑最緊縮的 7d (45%)
+  const mainPool = snap.pools.find(p => p.poolKey === 'pool_gemini_main');
+  assert.ok(mainPool);
+  assert.equal(mainPool.buckets.length, 2);
+  assert.equal(mainPool.primaryBucket.windowKey, 'weekly');
+  assert.equal(mainPool.percentText, '45%');
+});
+
+test('selectToolbarBadge 優先匹配目前對話模型並支援視窗切換與釘選', () => {
+  const { userStatusRes, quotaSummaryRes } = createSampleResponses();
+  const snap = parser.buildQuotaSnapshot({ userStatusRes, quotaSummaryRes, nowMs: FIXED_NOW });
+
+  const badgeAuto = parser.selectToolbarBadge(snap, {
+    activeModelHint: 'Gemini 4 Neon (XHigh)',
+    pinnedPoolKey: 'auto',
+    windowMode: 'auto'
+  });
+  assert.equal(badgeAuto.displayName, 'Neon');
+  assert.equal(badgeAuto.matchReason, 'active_model');
+  assert.equal(badgeAuto.percentText, '45%');
+  assert.equal(badgeAuto.dualSummary, '5h 82% · 7d 45%');
+
+  const badge5h = parser.selectToolbarBadge(snap, {
+    activeModelHint: 'Gemini 4 Neon (XHigh)',
+    pinnedPoolKey: 'auto',
+    windowMode: '5h'
+  });
+  assert.equal(badge5h.percentText, '82%');
+  assert.equal(badge5h.windowShort, '5h');
+
+  const badgePinned = parser.selectToolbarBadge(snap, {
+    activeModelHint: 'Gemini 4 Neon (XHigh)',
+    pinnedPoolKey: 'pool_3p',
+    windowMode: 'auto'
+  });
+  assert.equal(badgePinned.poolKey, 'pool_3p');
+  assert.equal(badgePinned.matchReason, 'pinned');
+  assert.equal(badgePinned.percentText, '0%');
+});
+
+test('quota-monitor-main 嚴格零配額消耗：僅呼叫唯讀 RPC 且 15 秒快取與 3 秒手動冷卻生效', async () => {
+  monitorMain.resetCacheForTest();
+  const { userStatusRes, quotaSummaryRes } = createSampleResponses();
+  const calledMethods = [];
+  let fetchRounds = 0;
+
+  const mockRpc = async (method) => {
+    calledMethods.push(method);
+    if (method === 'GetUserStatus') {
+      fetchRounds += 1;
+      return userStatusRes;
+    }
+    if (method === 'RetrieveUserQuotaSummary') {
+      return quotaSummaryRes;
+    }
+    throw new Error(`不允許呼叫非唯讀方法：${method}`);
+  };
+
+  // 第 1 次查詢
+  const r1 = await monitorMain.fetchQuotaSnapshot({ rpcCaller: mockRpc, nowMs: FIXED_NOW });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.fromCache, false);
+  assert.equal(fetchRounds, 1);
+  assert.deepEqual(calledMethods.sort(), ['GetUserStatus', 'RetrieveUserQuotaSummary']);
+
+  // 5 秒後再次一般查詢 -> 應直接命中快取，不重發 RPC
+  const r2 = await monitorMain.fetchQuotaSnapshot({ rpcCaller: mockRpc, nowMs: FIXED_NOW + 5000 });
+  assert.equal(r2.fromCache, true);
+  assert.equal(fetchRounds, 1);
+
+  // 1 秒後強制手動刷新 -> 應被 3 秒冷卻節流保護
+  const r3 = await monitorMain.fetchQuotaSnapshot({ rpcCaller: mockRpc, nowMs: FIXED_NOW + 1000, force: true });
+  assert.equal(r3.fromCache, true);
+  assert.equal(r3.throttled, true);
+  assert.equal(fetchRounds, 1);
+
+  // 4 秒後強制手動刷新 -> 超過 3 秒冷卻，允許更新一次
+  const r4 = await monitorMain.fetchQuotaSnapshot({ rpcCaller: mockRpc, nowMs: FIXED_NOW + 4000, force: true });
+  assert.equal(r4.fromCache, false);
+  assert.equal(fetchRounds, 2);
+});
+
+test('prefs 讀寫與防呆過濾在隔離目錄正常運作', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-prefs-'));
+  const prevEnv = process.env.AGY_QUOTA_BAR_STATE_DIR;
+  process.env.AGY_QUOTA_BAR_STATE_DIR = tmpDir;
+  try {
+    const def = monitorMain.loadPrefs();
+    assert.equal(def.autoRefreshMinutes, 5);
+    assert.equal(def.displayMode, 'compact');
+
+    const saved = monitorMain.savePrefs({
+      autoRefreshMinutes: 1,
+      displayMode: 'detailed',
+      windowMode: '5h',
+      pinnedPoolKey: 'pool_gemini_main',
+      detailRange: '30d'
+    });
+    assert.equal(saved.autoRefreshMinutes, 1);
+    assert.equal(saved.displayMode, 'detailed');
+    assert.equal(saved.windowMode, '5h');
+    assert.equal(saved.pinnedPoolKey, 'pool_gemini_main');
+    assert.equal(saved.detailRange, '30d');
+
+    const saved10 = monitorMain.savePrefs({ autoRefreshMinutes: 10 });
+    assert.equal(saved10.autoRefreshMinutes, 10);
+
+    // 舊版同步頻率應平順遷移：3 分 -> 1 分、15 分 -> 10 分
+    assert.equal(monitorMain.sanitizePrefs({ autoRefreshMinutes: 3 }).autoRefreshMinutes, 1);
+    assert.equal(monitorMain.sanitizePrefs({ autoRefreshMinutes: 15 }).autoRefreshMinutes, 10);
+
+    // 非法值應自動回落
+    const sanitized = monitorMain.savePrefs({ autoRefreshMinutes: 999, displayMode: 'bad', detailRange: 'bad' });
+    assert.equal(sanitized.autoRefreshMinutes, 5);
+    assert.equal(sanitized.displayMode, 'compact');
+    assert.equal(sanitized.detailRange, 'all');
+  } finally {
+    if (prevEnv === undefined) delete process.env.AGY_QUOTA_BAR_STATE_DIR;
+    else process.env.AGY_QUOTA_BAR_STATE_DIR = prevEnv;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('installer preload/utils 注入具冪等性且通過 vm.Script 語法檢查', () => {
+  const samplePreload = '"use strict";\nconst electron_1 = require("electron");\n';
+  const onceP = installer.injectQuotaIntoPreload(samplePreload);
+  const twiceP = installer.injectQuotaIntoPreload(onceP);
+  assert.equal(onceP, twiceP);
+  new vm.Script(onceP, { filename: 'preload.js' });
+
+  const sampleUtils = [
+    '"use strict";',
+    'function createWindow(url) {',
+    '    const win = {};',
+    '    const hubContents = {};',
+    '    (0, previewViewers_1.registerPreviewViewer)(hubContents);',
+    '    return win;',
+    '}'
+  ].join('\n');
+  const onceU = installer.injectQuotaIntoUtils(sampleUtils);
+  const twiceU = installer.injectQuotaIntoUtils(onceU);
+  assert.equal(onceU, twiceU);
+  new vm.Script(onceU, { filename: 'utils.js' });
+});
+
+test('conversation-usage 正確統計每個對話花費並啟用增量磁碟快取（零重複請求、零 LLM 消耗）', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-usage-'));
+  try {
+    let gmFetchLog = [];
+    let conv1Steps = 10;
+
+    const mockCallRpc = async (method, body) => {
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'conv-aaa': {
+              summary: '開發 Antigravity 用量監控',
+              stepCount: conv1Steps,
+              lastModifiedTime: '2026-12-07T03:10:00+08:00',
+              workspaces: [{ workspaceFolderAbsoluteUri: 'file:///E:/Google/AI' }]
+            },
+            'conv-bbb': {
+              summary: '睡覺模式喚醒日誌分析',
+              stepCount: 6,
+              lastModifiedTime: '2026-12-06T22:00:00+08:00'
+            }
+          }
+        };
+      }
+      if (method === 'GetCascadeTrajectoryGeneratorMetadata') {
+        assert.equal(body.includeMessages, false);
+        gmFetchLog.push(body.cascadeId);
+        if (body.cascadeId === 'conv-aaa') {
+          return {
+            generatorMetadata: [
+              {
+                chatModel: {
+                  modelDisplayName: 'Gemini 4 Neon (XHigh)',
+                  usage: { inputTokens: 100000, cacheReadTokens: 400000, outputTokens: 20000, thinkingOutputTokens: 5000 }
+                }
+              },
+              {
+                chatModel: {
+                  modelDisplayName: 'Claude Sonnet 5.5',
+                  usage: { inputTokens: 50000, cacheReadTokens: 100000, outputTokens: 10000 }
+                }
+              }
+            ]
+          };
+        }
+        return {
+          generatorMetadata: [
+            {
+              chatModel: {
+                modelDisplayName: 'Gemini 3.8 Flash',
+                usage: { inputTokens: 20000, cacheReadTokens: 80000, outputTokens: 5000 }
+              }
+            }
+          ]
+        };
+      }
+      throw new Error(`禁止呼叫非唯讀端點：${method}`);
+    };
+
+    // 第 1 次：兩個對話皆需讀取
+    const r1 = await usage.collectConversationUsageReport({
+      callRpc: mockCallRpc,
+      stateDir: tmpDir,
+      nowMs: FIXED_NOW
+    });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.summary.conversationCount, 2);
+    assert.equal(r1.summary.totalCalls, 3);
+    assert.equal(r1.summary.totalInputTokens, 170000);
+    assert.equal(r1.summary.totalCacheReadTokens, 580000);
+    assert.equal(r1.summary.totalOutputTokens, 35000);
+    assert.equal(r1.summary.totalThinkingTokens, 5000);
+    assert.equal(r1.cacheStats.cacheHits, 0);
+    assert.equal(r1.cacheStats.fetchedCount, 2);
+    assert.equal(r1.conversations[0].workspaceName, 'AI');
+    assert.equal(r1.conversations[0].byModel.length, 2);
+    assert.ok(r1.summary.totalCostUsd > 0);
+    assert.ok(r1.summary.totalCostTwd > 0);
+
+    // 第 2 次（未變動）：2 個皆應命中磁碟快取，0 次 GeneratorMetadata RPC
+    gmFetchLog = [];
+    const r2 = await usage.collectConversationUsageReport({
+      callRpc: mockCallRpc,
+      stateDir: tmpDir,
+      nowMs: FIXED_NOW + 5000
+    });
+    assert.equal(r2.cacheStats.cacheHits, 2);
+    assert.equal(r2.cacheStats.fetchedCount, 0);
+    assert.equal(gmFetchLog.length, 0);
+
+    // 第 3 次（僅 conv-aaa 新增步數）：應只增量更新 conv-aaa，conv-bbb 續用快取
+    conv1Steps = 12;
+    gmFetchLog = [];
+    const r3 = await usage.collectConversationUsageReport({
+      callRpc: mockCallRpc,
+      stateDir: tmpDir,
+      nowMs: FIXED_NOW + 10000
+    });
+    assert.equal(r3.cacheStats.cacheHits, 1);
+    assert.equal(r3.cacheStats.fetchedCount, 1);
+    assert.deepEqual(gmFetchLog, ['conv-aaa']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2.38.0 繁中補全字庫與 runtime_rules 皆合法且完整覆蓋環境設定截圖詞條', () => {
+  const additionsPath = path.join(__dirname, '..', 'l10n', 'dicts_tw', 'page_v238_additions.json');
+  const additions = JSON.parse(fs.readFileSync(additionsPath, 'utf8'));
+  const requiredScreenshotKeys = [
+    'Configure global network secrets and environment variables for your remote environments.',
+    'Network secrets',
+    '+ Add secret',
+    'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.',
+    'No global network secrets saved yet.',
+    'Environment variables',
+    '+ Add variable',
+    'Available directly inside your environment. Code running in the environment can read these values.',
+    'No global environment variables saved yet.'
+  ];
+  for (const k of requiredScreenshotKeys) {
+    assert.ok(typeof additions[k] === 'string' && additions[k].trim().length > 0, `缺少翻譯詞條：${k}`);
+  }
+
+  const rulesPath = path.join(__dirname, '..', 'l10n', 'rules', 'runtime_rules.json');
+  const rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
+  assert.doesNotThrow(() => validateRuntimeRulesObject(rules));
+});
+
+test('model-advisor 嚴格依 Antigravity 現行版本可用模型與支援強度產出建議，絕不推薦已下架模型', () => {
+  // 模擬 Antigravity v2.40.0 現行實際清單（無 Gemini 3.8 Flash，Carbon 僅支援 Low/Medium/High）
+  const liveV240Models = [
+    { productLabel: 'Gemini 4 Neon', efforts: ['High', 'XHigh', 'Medium', 'Low'], noPermission: false },
+    { productLabel: 'Gemini 4 Carbon', efforts: ['Medium', 'High', 'Low'], noPermission: false },
+    { productLabel: 'Gemini 4 Hydrogen', efforts: ['High', 'XHigh', 'Medium', 'Low'], noPermission: false },
+    { productLabel: 'Orchestrator', efforts: [], noPermission: false },
+    { productLabel: 'Claude Opus 5.5', efforts: ['Low', 'Medium', 'High'], noPermission: false },
+    { productLabel: 'Claude Sonnet 5.5', efforts: ['Low', 'Medium', 'High'], noPermission: false }
+  ];
+  const liveAllowedBaseNames = new Set(liveV240Models.map(m => m.productLabel));
+
+  const convHighIter = {
+    cascadeId: 'c1',
+    title: '問題一大堆',
+    calls: 400,
+    inputTokens: 6000000,
+    cacheReadTokens: 80000000,
+    outputTokens: 480000,
+    thinkingTokens: 240000,
+    totalTokens: 86480000,
+    costUsd: 24.0,
+    byModel: [
+      { model: 'Gemini 4 Hydrogen (XHigh)', calls: 380, outputTokens: 460000, thinkingTokens: 230000, totalTokens: 82000000, costUsd: 23.5 },
+      { model: 'Gemini 3.8 Flash (High)', calls: 20, outputTokens: 20000, thinkingTokens: 10000, totalTokens: 4480000, costUsd: 0.5 }
+    ]
+  };
+  const convHeavyArch = {
+    cascadeId: 'c2',
+    title: '核心系統架構重構與安全診斷',
+    calls: 18,
+    inputTokens: 400000,
+    cacheReadTokens: 1200000,
+    outputTokens: 65000,
+    thinkingTokens: 48000,
+    totalTokens: 1665000,
+    costUsd: 2.2,
+    byModel: [
+      { model: 'Gemini 4 Neon (XHigh)', calls: 18, outputTokens: 65000, thinkingTokens: 48000, totalTokens: 1665000, costUsd: 2.2 }
+    ]
+  };
+  const convRetiredFlash = {
+    cascadeId: 'c3',
+    title: '各種改',
+    calls: 200,
+    inputTokens: 800000,
+    cacheReadTokens: 20000000,
+    outputTokens: 80000,
+    thinkingTokens: 40000,
+    totalTokens: 20880000,
+    costUsd: 1.2,
+    byModel: [
+      { model: 'Gemini 3.8 Flash (High)', calls: 200, outputTokens: 80000, thinkingTokens: 40000, totalTokens: 20880000, costUsd: 1.2 }
+    ]
+  };
+  const convClaudeOpusLight = {
+    cascadeId: 'c4',
+    title: '寫個簡單通知文案',
+    calls: 6,
+    inputTokens: 40000,
+    cacheReadTokens: 80000,
+    outputTokens: 3600,
+    thinkingTokens: 1200,
+    totalTokens: 123600,
+    costUsd: 0.9,
+    byModel: [
+      { model: 'Claude Opus 5.5 (High)', calls: 6, outputTokens: 3600, thinkingTokens: 1200, totalTokens: 123600, costUsd: 0.9 }
+    ]
+  };
+
+  const r1 = advisor.analyzeConversationRecommendation(convHighIter, 32, liveV240Models);
+  assert.equal(r1.status, 'high_saving');
+  assert.equal(r1.recommendedBaseModel, 'Gemini 4 Carbon');
+  assert.ok(['Low', 'Medium', 'High'].includes(r1.recommendedEffort));
+  assert.ok(liveAllowedBaseNames.has(r1.recommendedBaseModel));
+  assert.ok(!r1.recommendedLabel.includes('Flash'), '不應推薦現行版本已下架的 Flash');
+  assert.ok(r1.contextTip && r1.contextTip.includes('/compact'));
+
+  const r2 = advisor.analyzeConversationRecommendation(convHeavyArch, 32, liveV240Models);
+  assert.equal(r2.status, 'optimal');
+  assert.equal(r2.savingPct, 0);
+
+  const r3 = advisor.analyzeConversationRecommendation(convRetiredFlash, 32, liveV240Models);
+  assert.equal(r3.status, 'optimal');
+  assert.equal(r3.isRetiredModel, true);
+  assert.ok(r3.reasons.some(t => t.includes('Gemini 4 Carbon')));
+
+  const r4 = advisor.analyzeConversationRecommendation(convClaudeOpusLight, 32, liveV240Models);
+  assert.notEqual(r4.status, 'optimal');
+  assert.equal(r4.recommendedBaseModel, 'Claude Sonnet 5.5');
+  assert.ok(liveAllowedBaseNames.has(r4.recommendedBaseModel));
+
+  const globalRep = advisor.buildGlobalAdviceReport(
+    [convHighIter, convHeavyArch, convRetiredFlash, convClaudeOpusLight],
+    32,
+    liveV240Models
+  );
+  assert.equal(globalRep.analyzedCount, 4);
+  assert.equal(globalRep.actionableCount, 2);
+  assert.equal(globalRep.optimalCount, 2);
+  assert.ok(globalRep.strategies.every(s => !s.includes('Gemini 3.8 Flash')));
+  assert.ok(globalRep.actionable.every(a => liveAllowedBaseNames.has(a.recommendedBaseModel)));
+});
+
+test('quota-parser 精簡 Gemini Models 名稱並避免雙視窗重複顯示同一百分比', () => {
+  assert.equal(parser.makeShortModelLabel('Gemini Models'), 'Gemini');
+  const { userStatusRes, quotaSummaryRes } = createSampleResponses();
+  const snap = parser.buildQuotaSnapshot({ userStatusRes, quotaSummaryRes, nowMs: FIXED_NOW });
+  const badge5h = parser.selectToolbarBadge(snap, { activeModelHint: 'Gemini 4 Neon', windowMode: '5h' });
+  assert.equal(badge5h.percentText, '82%');
+  assert.equal(badge5h.windowShort, '5h');
+  assert.equal(badge5h.otherWindowSummary, '7d 45%');
+});
+
+test('usage-recovery 單調合併防歸零、突破 50 筆截斷、離線退回快取與雙重封存還原', async () => {
+  const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-rec-state-'));
+  const tmpArchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-rec-arch-'));
+  const projectArchivePath = path.join(tmpArchDir, 'usage-history-archive.json');
+  try {
+    // 1. 先寫入一筆歷史對話到主快取與專案永久封存檔
+    const rInit = await usage.collectConversationUsageReport({
+      stateDir: tmpState,
+      projectArchivePath,
+      nowMs: FIXED_NOW,
+      callRpc: async (method, body) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'conv-old': { summary: '舊對話歷史', stepCount: 40, lastModifiedTime: '2026-11-10T10:00:00+08:00' },
+              'conv-new': { summary: '新對話', stepCount: 10, lastModifiedTime: '2026-12-07T02:00:00+08:00' }
+            }
+          };
+        }
+        if (body.cascadeId === 'conv-old') {
+          return {
+            generatorMetadata: [
+              { chatModel: { modelDisplayName: 'Gemini 4 Hydrogen (XHigh)', usage: { inputTokens: 500000, cacheReadTokens: 2000000, outputTokens: 50000, thinkingOutputTokens: 20000 } } }
+            ]
+          };
+        }
+        return {
+          generatorMetadata: [
+            { chatModel: { modelDisplayName: 'Gemini 4 Neon (High)', usage: { inputTokens: 100000, cacheReadTokens: 300000, outputTokens: 10000, thinkingOutputTokens: 3000 } } }
+          ]
+        };
+      }
+    });
+    assert.equal(rInit.summary.conversationCount, 2);
+    assert.ok(fs.existsSync(projectArchivePath), '應同步寫入專案永久封存檔');
+
+    // 2. 模擬更新後 GetAllCascadeTrajectories 僅回傳 conv-new，且 force=true 時 RPC 回傳空陣列 []
+    //    驗證：conv-old 不可消失，且 conv-new 不可被歸零覆蓋！
+    const rAfterUpdate = await usage.collectConversationUsageReport({
+      stateDir: tmpState,
+      projectArchivePath,
+      force: true,
+      nowMs: FIXED_NOW + 60000,
+      callRpc: async (method) => {
+        if (method === 'GetAllCascadeTrajectories') {
+          return {
+            trajectorySummaries: {
+              'conv-new': { summary: '新對話', stepCount: 10, lastModifiedTime: '2026-12-07T02:00:00+08:00' }
+            }
+          };
+        }
+        return { generatorMetadata: [] };
+      }
+    });
+    assert.equal(rAfterUpdate.summary.conversationCount, 2, '舊對話不在 50 筆視窗內仍必須完整保留');
+    assert.equal(rAfterUpdate.cacheStats.archivedOnlyCount, 1);
+    const oldRec = rAfterUpdate.conversations.find(c => c.cascadeId === 'conv-old');
+    const newRec = rAfterUpdate.conversations.find(c => c.cascadeId === 'conv-new');
+    assert.equal(oldRec.totalTokens, 2550000);
+    assert.equal(newRec.totalTokens, 410000, '即使 force=true 遇到空回傳也絕不可將既有非零 Token 歸零');
+
+    // 3. 模擬本機主快取被誤刪 + 本機 RPC 尚未就緒（callRpc=null），應自動從專案永久封存檔完整還原
+    fs.rmSync(path.join(tmpState, usageRecovery.CACHE_FILE_NAME), { force: true });
+    fs.rmSync(path.join(tmpState, usageRecovery.BACKUP_CACHE_FILE_NAME), { force: true });
+    const rFallback = await usage.collectConversationUsageReport({
+      stateDir: tmpState,
+      projectArchivePath,
+      callRpc: null,
+      nowMs: FIXED_NOW + 120000
+    });
+    assert.equal(rFallback.ok, true);
+    assert.equal(rFallback.fromCacheFallback, true);
+    assert.equal(rFallback.summary.conversationCount, 2);
+    assert.equal(rFallback.summary.totalTokens, 2960000);
+  } finally {
+    fs.rmSync(tmpState, { recursive: true, force: true });
+    fs.rmSync(tmpArchDir, { recursive: true, force: true });
+  }
+});
+
+test('usage-recovery Protobuf 解碼器正確解析 gen_metadata 二進位欄位', () => {
+  function encodeVarint(n) {
+    const out = [];
+    let v = BigInt(n);
+    while (v >= 0x80n) {
+      out.push(Number((v & 0x7fn) | 0x80n));
+      v >>= 7n;
+    }
+    out.push(Number(v));
+    return Buffer.from(out);
+  }
+  function encodeFieldVarint(field, val) {
+    return Buffer.concat([encodeVarint((field << 3) | 0), encodeVarint(val)]);
+  }
+  function encodeFieldBytes(field, buf) {
+    const b = Buffer.isBuffer(buf) ? buf : Buffer.from(String(buf), 'utf8');
+    return Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(b.length), b]);
+  }
+
+  const usageBuf = Buffer.concat([
+    encodeFieldVarint(2, 12345),  // inputTokens
+    encodeFieldVarint(3, 678),    // outputTokens
+    encodeFieldVarint(5, 90000),  // cacheReadTokens
+    encodeFieldVarint(9, 250)     // thinkingOutputTokens
+  ]);
+  const chatModelBuf = Buffer.concat([
+    encodeFieldBytes(4, usageBuf),
+    encodeFieldBytes(21, 'Gemini 4 Neon (XHigh)')
+  ]);
+  const topBuf = encodeFieldBytes(1, chatModelBuf);
+
+  const decoded = usageRecovery.decodeGeneratorMetadataProtobuf(topBuf);
+  assert.ok(decoded);
+  assert.equal(decoded.model, 'Gemini 4 Neon (XHigh)');
+  assert.equal(decoded.inputTokens, 12345);
+  assert.equal(decoded.cacheReadTokens, 90000);
+  assert.equal(decoded.outputTokens, 678);
+  assert.equal(decoded.thinkingTokens, 250);
+  assert.equal(decoded.totalTokens, 12345 + 90000 + 678);
+  assert.ok(decoded.costUsd > 0);
+});
+
+test('rollupSubagentsIntoParents 將背景子代理精準併回原對話名稱且零 Token 漏算', () => {
+  const parent = {
+    cascadeId: '445c63d5-parent',
+    title: '英文德文影片分析與中文字幕',
+    workspaceName: 'Camtek',
+    lastModifiedMs: 1000,
+    calls: 20,
+    inputTokens: 100000,
+    cacheReadTokens: 1000000,
+    outputTokens: 10000,
+    thinkingTokens: 4000,
+    totalTokens: 1110000,
+    costUsd: 0.35,
+    costTwd: 11.2,
+    primaryModel: 'Gemini 4 Neon (XHigh)',
+    byModel: [
+      { model: 'Gemini 4 Neon (XHigh)', calls: 20, inputTokens: 100000, cacheReadTokens: 1000000, outputTokens: 10000, thinkingTokens: 4000, totalTokens: 1110000, costUsd: 0.35 }
+    ]
+  };
+  const sub1 = {
+    cascadeId: '02145313-sub1',
+    title: '英文德文影片分析與中文字幕（子代理：audio-transcriber）',
+    workspaceName: 'Camtek',
+    parentConversationId: '445c63d5-parent',
+    rootConversationId: '445c63d5-parent',
+    agentName: 'audio-transcriber',
+    isSubagent: true,
+    lastModifiedMs: 2500,
+    calls: 3,
+    inputTokens: 79500,
+    cacheReadTokens: 96100,
+    outputTokens: 19100,
+    thinkingTokens: 9100,
+    totalTokens: 194700,
+    costUsd: 0.30,
+    costTwd: 9.6,
+    primaryModel: 'Gemini 4 Neon (XHigh)',
+    byModel: [
+      { model: 'Gemini 4 Neon (XHigh)', calls: 3, inputTokens: 79500, cacheReadTokens: 96100, outputTokens: 19100, thinkingTokens: 9100, totalTokens: 194700, costUsd: 0.30 }
+    ]
+  };
+  const sub2 = {
+    cascadeId: '41668f4e-sub2',
+    title: '英文德文影片分析與中文字幕（子代理：browser）',
+    workspaceName: 'Camtek',
+    parentConversationId: '445c63d5-parent',
+    rootConversationId: '445c63d5-parent',
+    agentName: 'browser',
+    isSubagent: true,
+    lastModifiedMs: 2000,
+    calls: 5,
+    inputTokens: 20000,
+    cacheReadTokens: 50000,
+    outputTokens: 5000,
+    thinkingTokens: 1000,
+    totalTokens: 75000,
+    costUsd: 0.10,
+    costTwd: 3.2,
+    primaryModel: 'Gemini 4 Carbon (Medium)',
+    byModel: [
+      { model: 'Gemini 4 Carbon (Medium)', calls: 5, inputTokens: 20000, cacheReadTokens: 50000, outputTokens: 5000, thinkingTokens: 1000, totalTokens: 75000, costUsd: 0.10 }
+    ]
+  };
+
+  const rolled = usageRecovery.rollupSubagentsIntoParents([parent, sub1, sub2]);
+  assert.equal(rolled.mergedSubagentCount, 2);
+  assert.equal(rolled.conversations.length, 1);
+  const merged = rolled.conversations[0];
+  assert.equal(merged.title, '英文德文影片分析與中文字幕');
+  assert.equal(merged.calls, 28);
+  assert.equal(merged.totalTokens, 1110000 + 194700 + 75000);
+  assert.equal(merged.lastModifiedMs, 2500);
+  assert.equal(merged.subagentCount, 2);
+  assert.equal(merged.subagents.length, 2);
+  assert.equal(merged.byModel.length, 2);
+});
+
+test('送出前省量檢查：輕量提示用高階 XHigh 時建議降檔、重任務不打擾、可改寫送出請求模型', () => {
+  const liveModels = [
+    { productLabel: 'Gemini 4 Neon', efforts: ['High', 'XHigh', 'Medium', 'Low'], noPermission: false },
+    { productLabel: 'Gemini 4 Carbon', efforts: ['Medium', 'High', 'Low'], noPermission: false },
+    { productLabel: 'Gemini 4 Hydrogen', efforts: ['High', 'XHigh', 'Medium', 'Low'], noPermission: false },
+    { productLabel: 'Claude Sonnet 5.5', efforts: ['Low', 'Medium', 'High'], noPermission: false }
+  ];
+
+  // 1. 輕量提示 + XHigh 旗艦 -> 應提示並建議更省的模型
+  const light = advisor.analyzePreSendRecommendation({
+    promptText: '幫我把這句翻成中文',
+    currentLabel: 'Gemini 4 Neon (XHigh)',
+    liveModels,
+    remainingFraction: 0.5
+  });
+  assert.equal(light.shouldPrompt, true);
+  assert.ok(light.savingPct >= 12);
+  assert.ok(['Gemini 4 Carbon', 'Gemini 4 Neon'].includes(light.recommendedBaseModel));
+  assert.notEqual(light.recommendedLabel, 'Gemini 4 Neon (XHigh)');
+
+  // 2. 「繼續」之類簡短確認 -> 應提示
+  const trivial = advisor.analyzePreSendRecommendation({
+    promptText: '繼續',
+    currentLabel: 'Gemini 4 Hydrogen (High)',
+    liveModels
+  });
+  assert.equal(trivial.shouldPrompt, true);
+
+  // 3. 架構重構類重任務 + High -> 不打擾
+  const heavy = advisor.analyzePreSendRecommendation({
+    promptText: '請針對整個系統架構進行重構與安全性診斷，找出根因並設計遷移方案',
+    currentLabel: 'Gemini 4 Neon (High)',
+    liveModels
+  });
+  assert.equal(heavy.shouldPrompt, false);
+
+  // 4. 已是輕量模型低強度 -> 不打擾；無清單／無模型 -> 不打擾
+  assert.equal(advisor.analyzePreSendRecommendation({ promptText: '好', currentLabel: 'Gemini 4 Carbon (Low)', liveModels }).shouldPrompt, false);
+  assert.equal(advisor.analyzePreSendRecommendation({ promptText: '好', currentLabel: '', liveModels }).shouldPrompt, false);
+  assert.equal(advisor.analyzePreSendRecommendation({ promptText: '好', currentLabel: 'Gemini 4 Neon (XHigh)', liveModels: [] }).shouldPrompt, false);
+
+  // 5. 配額偏低時，原本合理的 High 輕量任務更積極建議降檔，並標示嚴重度
+  const lowQuota = advisor.analyzePreSendRecommendation({
+    promptText: '整理一下這份清單',
+    currentLabel: 'Gemini 4 Neon (High)',
+    liveModels,
+    remainingFraction: 0.05
+  });
+  assert.equal(lowQuota.shouldPrompt, true);
+  assert.equal(lowQuota.severity, 'critical');
+
+  // 6. 送出請求解析與模型改寫
+  const rawUserStatus = {
+    userStatus: {
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { label: 'Gemini 4 Neon (XHigh)', modelOrAlias: { model: 'MODEL_NEON_XHIGH' } },
+          { label: 'Gemini 4 Carbon (Medium)', modelOrAlias: { model: 'MODEL_CARBON_MED' } },
+          { label: 'Gemini 4 Neon (Medium)', modelOrAlias: { model: 'MODEL_NEON_MED' } }
+        ]
+      }
+    }
+  };
+  const idMap = advisor.buildModelIdMap(rawUserStatus);
+  const body = {
+    cascadeId: 'casc-1',
+    items: [{ text: '幫我把這句翻成中文' }],
+    cascadeConfig: { plannerConfig: { requestedModel: { model: 'MODEL_NEON_XHIGH' }, planModel: 'MODEL_NEON_XHIGH' } }
+  };
+  const req = advisor.extractSendRequestInfo(body, idMap);
+  assert.equal(req.promptText, '幫我把這句翻成中文');
+  assert.equal(req.currentModelId, 'MODEL_NEON_XHIGH');
+  assert.equal(req.currentLabel, 'Gemini 4 Neon (XHigh)');
+  assert.equal(req.cascadeId, 'casc-1');
+
+  const target = advisor.resolveRecommendedModelId(idMap, 'Gemini 4 Carbon', 'Medium');
+  assert.equal(target.id, 'MODEL_CARBON_MED');
+  assert.equal(advisor.resolveRecommendedModelId(idMap, 'Gemini 4 Hydrogen', 'Low'), null);
+
+  const rewritten = advisor.rewriteModelInBody(body, 'MODEL_NEON_XHIGH', target.id);
+  assert.equal(rewritten.replaced, 2);
+  assert.equal(rewritten.body.cascadeConfig.plannerConfig.requestedModel.model, 'MODEL_CARBON_MED');
+  assert.equal(body.cascadeConfig.plannerConfig.planModel, 'MODEL_NEON_XHIGH', '不可修改原物件');
+  assert.equal(rewritten.body.items[0].text, '幫我把這句翻成中文');
+});
+
+test('prefs preSendAdvice 預設開啟且可關閉', () => {
+  assert.equal(monitorMain.sanitizePrefs({}).preSendAdvice, true);
+  assert.equal(monitorMain.sanitizePrefs({ preSendAdvice: false }).preSendAdvice, false);
+});
+
+test('quota-monitor-main wcvZOrderController 覆蓋層掛鉤在面板開啟時降下瀏覽器圖層並於關閉後還原', () => {
+  const mockWin = { isDestroyed: () => false };
+  const otherWin = { isDestroyed: () => false };
+  const reconcileCalls = [];
+  let hostPortalOpen = false;
+
+  const mockController = {
+    isElevationBlocked(entry) {
+      return entry.parentWindow === mockWin ? hostPortalOpen : false;
+    },
+    reconcileWindow(win, reason) {
+      reconcileCalls.push({ win, reason });
+    }
+  };
+
+  // 開啟小工具面板 -> mockWin 瀏覽器圖層應被阻止抬升，不影響 otherWin
+  const openRes = monitorMain.setQuotaOverlayOpen(mockWin, true, mockController);
+  assert.equal(openRes.ok, true);
+  assert.equal(openRes.active, true);
+  assert.equal(mockController.isElevationBlocked({ parentWindow: mockWin }), true);
+  assert.equal(mockController.isElevationBlocked({ parentWindow: otherWin }), false);
+  assert.equal(reconcileCalls[0].reason, 'agy-quota-overlay-open');
+
+  // 即使宿主自己將 portal 設為 false，只要本小工具仍開啟，仍須維持置頂保護
+  hostPortalOpen = false;
+  assert.equal(mockController.isElevationBlocked({ parentWindow: mockWin }), true);
+
+  // 關閉小工具面板 -> 恢復由宿主控制
+  const closeRes = monitorMain.setQuotaOverlayOpen(mockWin, false, mockController);
+  assert.equal(closeRes.ok, true);
+  assert.equal(closeRes.active, false);
+  assert.equal(mockController.isElevationBlocked({ parentWindow: mockWin }), false);
+  assert.equal(reconcileCalls[1].reason, 'agy-quota-overlay-closed');
+
+  // 若宿主自身有其他 modal 開啟 (hostPortalOpen = true)，關閉本小工具絕不破壞宿主狀態
+  hostPortalOpen = true;
+  assert.equal(mockController.isElevationBlocked({ parentWindow: mockWin }), true);
+});

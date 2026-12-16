@@ -1,0 +1,1623 @@
+{
+  "schemaVersion": 1,
+  "protected": {
+    "lowerWordsExclude": [
+      "on",
+      "in",
+      "to",
+      "at",
+      "by",
+      "for",
+      "with",
+      "as",
+      "system",
+      "review",
+      "active",
+      "browser",
+      "global",
+      "including",
+      "and",
+      "or",
+      "file",
+      "files",
+      "help",
+      "app",
+      "plan",
+      "search",
+      "coordinator",
+      "goal",
+      "goals",
+      "swarm",
+      "boost",
+      "learn",
+      "schedule",
+      "compact",
+      "automation",
+      "plugin",
+      "plugins",
+      "btw",
+      "clear",
+      "init",
+      "teamwork",
+      "grill-me",
+      "egm-boost",
+      "split",
+      "commit",
+      "reset",
+      "stop",
+      "status",
+      "filter",
+      "new",
+      "open",
+      "start",
+      "manage",
+      "custom",
+      "default",
+      "rules",
+      "low",
+      "medium",
+      "high",
+      "extra",
+      "max",
+      "thinking effort",
+      "apply",
+      "create",
+      "hide",
+      "show",
+      "remove",
+      "replace",
+      "verify",
+      "block",
+      "folder",
+      "repository",
+      "error",
+      "other",
+      "environment",
+      "before",
+      "after",
+      "added",
+      "approved",
+      "protocol",
+      "variables",
+      "website",
+      "design",
+      "applied",
+      "chosen",
+      "failed",
+      "move",
+      "never",
+      "resolve",
+      "self"
+    ],
+    "modelEffortLabels": [
+      "Low",
+      "Medium",
+      "High",
+      "Extra",
+      "Max",
+      "Thinking Effort",
+      "Thinking effort"
+    ],
+    "slashCommands": [
+      "goal",
+      "swarm",
+      "boost",
+      "egm-boost",
+      "learn",
+      "schedule",
+      "plan",
+      "browser",
+      "compact",
+      "grill-me",
+      "teamwork",
+      "automation",
+      "plugin",
+      "btw",
+      "clear",
+      "help",
+      "init",
+      "review",
+      "split",
+      "commit",
+      "reset",
+      "stop",
+      "status",
+      "filter",
+      "swarm-autonomous-pipeline"
+    ]
+  },
+  "scopedMaps": {
+    "swarm": {
+      "Board": {
+        "sc": "看板",
+        "tw": "看板"
+      },
+      "Graph": {
+        "sc": "关系图",
+        "tw": "關係圖"
+      },
+      "Raw": {
+        "sc": "原始数据",
+        "tw": "原始資料"
+      },
+      "Reconnecting": {
+        "sc": "正在重连",
+        "tw": "正在重新連線"
+      },
+      "Replay": {
+        "sc": "回放",
+        "tw": "重播"
+      },
+      "Follow": {
+        "sc": "跟随",
+        "tw": "跟隨"
+      },
+      "Latest": {
+        "sc": "最新",
+        "tw": "最新"
+      },
+      "Channels": {
+        "sc": "频道",
+        "tw": "頻道"
+      },
+      "Filters": {
+        "sc": "筛选",
+        "tw": "篩選"
+      },
+      "Coordinator": {
+        "sc": "协调器",
+        "tw": "協調器"
+      },
+      "Waiting": {
+        "sc": "等待中",
+        "tw": "等待中"
+      },
+      "Retired": {
+        "sc": "已退役",
+        "tw": "已退役"
+      },
+      "Paused": {
+        "sc": "已暂停",
+        "tw": "已暫停"
+      },
+      "Working...": {
+        "sc": "工作中...",
+        "tw": "工作中..."
+      },
+      "Working": {
+        "sc": "工作中",
+        "tw": "工作中"
+      },
+      "Empty.": {
+        "sc": "暂无内容。",
+        "tw": "尚無內容。"
+      },
+      "(empty)": {
+        "sc": "（空）",
+        "tw": "（空）"
+      },
+      "stale": {
+        "sc": "已过期",
+        "tw": "已過期"
+      },
+      "system:": {
+        "sc": "系统：",
+        "tw": "系統："
+      },
+      "Goal": {
+        "sc": "目标",
+        "tw": "目標"
+      },
+      "Team": {
+        "sc": "团队",
+        "tw": "團隊"
+      },
+      "Threads": {
+        "sc": "工作线",
+        "tw": "討論串"
+      },
+      "Now": {
+        "sc": "当前",
+        "tw": "目前"
+      },
+      "Progress": {
+        "sc": "进度",
+        "tw": "進度"
+      },
+      "Tasks": {
+        "sc": "任务",
+        "tw": "任務"
+      },
+      "Other": {
+        "sc": "其他",
+        "tw": "其他"
+      },
+      "Moving": {
+        "sc": "推进中",
+        "tw": "推進中"
+      },
+      "Reply": {
+        "sc": "回复",
+        "tw": "回覆"
+      },
+      "Frames": {
+        "sc": "画面",
+        "tw": "畫面"
+      },
+      "All": {
+        "sc": "全部",
+        "tw": "全部"
+      },
+      "all channels": {
+        "sc": "全部频道",
+        "tw": "全部頻道"
+      },
+      "Remote": {
+        "sc": "远程",
+        "tw": "遠端"
+      },
+      "updating": {
+        "sc": "更新中",
+        "tw": "更新中"
+      },
+      "watching": {
+        "sc": "监听中",
+        "tw": "監聽中"
+      },
+      "stopped": {
+        "sc": "已停止",
+        "tw": "已停止"
+      },
+      "Needs you": {
+        "sc": "待你处理",
+        "tw": "待你處理"
+      },
+      "Not started": {
+        "sc": "未开始",
+        "tw": "尚未開始"
+      },
+      "Blocked": {
+        "sc": "受阻",
+        "tw": "受阻"
+      },
+      "Running": {
+        "sc": "运行中",
+        "tw": "執行中"
+      },
+      "Done": {
+        "sc": "已完成",
+        "tw": "已完成"
+      },
+      "Open": {
+        "sc": "打开",
+        "tw": "開啟"
+      },
+      "Active": {
+        "sc": "活跃",
+        "tw": "執行中"
+      },
+      "Killed": {
+        "sc": "已终止",
+        "tw": "已終止"
+      },
+      "queued": {
+        "sc": "排队中",
+        "tw": "排隊中"
+      },
+      "running": {
+        "sc": "运行中",
+        "tw": "執行中"
+      },
+      "blocked": {
+        "sc": "受阻",
+        "tw": "受阻"
+      },
+      "done": {
+        "sc": "已完成",
+        "tw": "已完成"
+      },
+      "active": {
+        "sc": "活跃",
+        "tw": "執行中"
+      },
+      "paused": {
+        "sc": "已暂停",
+        "tw": "已暫停"
+      },
+      "Overview": {
+        "sc": "概览",
+        "tw": "概覽"
+      },
+      "Members": {
+        "sc": "成员",
+        "tw": "成員"
+      },
+      "Live": {
+        "sc": "实时",
+        "tw": "即時"
+      },
+      "Timeline": {
+        "sc": "时间线",
+        "tw": "時間軸"
+      },
+      "Roster": {
+        "sc": "成员名单",
+        "tw": "成員名單"
+      },
+      "Swarm": {
+        "sc": "蜂群",
+        "tw": "蜂群"
+      },
+      "Swarm (Preview)": {
+        "sc": "蜂群（预览版）",
+        "tw": "蜂群（預覽版）"
+      },
+      "Stalled": {
+        "sc": "已停滞",
+        "tw": "已停滯"
+      },
+      "stalled": {
+        "sc": "已停滞",
+        "tw": "已停滯"
+      },
+      "Failed": {
+        "sc": "失败",
+        "tw": "失敗"
+      },
+      "failed": {
+        "sc": "失败",
+        "tw": "失敗"
+      },
+      "Error": {
+        "sc": "错误",
+        "tw": "錯誤"
+      },
+      "error": {
+        "sc": "错误",
+        "tw": "錯誤"
+      },
+      "Quota": {
+        "sc": "配额",
+        "tw": "配額"
+      },
+      "quota": {
+        "sc": "配额",
+        "tw": "配額"
+      },
+      "Offline": {
+        "sc": "离线",
+        "tw": "離線"
+      },
+      "offline": {
+        "sc": "离线",
+        "tw": "離線"
+      },
+      "Idle": {
+        "sc": "空闲",
+        "tw": "閒置"
+      },
+      "idle": {
+        "sc": "空闲",
+        "tw": "閒置"
+      },
+      "Hive": {
+        "sc": "蜂巢",
+        "tw": "蜂巢"
+      },
+      "Tasks done": {
+        "sc": "任务已完成",
+        "tw": "任務已完成"
+      },
+      "Message just sent": {
+        "sc": "刚发送消息",
+        "tw": "剛傳送訊息"
+      },
+      "Waiting on": {
+        "sc": "等待中",
+        "tw": "正在等待"
+      },
+      "Stuck": {
+        "sc": "已卡住",
+        "tw": "受阻"
+      },
+      "Resting": {
+        "sc": "休息中",
+        "tw": "休息中"
+      },
+      "Latest action": {
+        "sc": "最新动作",
+        "tw": "最新動作"
+      },
+      "Zoom": {
+        "sc": "缩放",
+        "tw": "縮放"
+      }
+    }
+  },
+  "dynamicRules": [
+    {
+      "id": "offload-routine-steps-faster-executor-full",
+      "pattern": "^Offloads routine steps to\\s+(?:a\\s+)?faster executor\\.\\s*Same\\s+quality,\\s*fewer tokens used(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "zhPeriod"
+      },
+      "sc": "将常规步骤分流至更快的执行模型。保持同等质量，消耗更少 Token{1}",
+      "tw": "將例行步驟分流至更快的執行模型。維持相同品質，消耗更少 Token{1}"
+    },
+    {
+      "id": "offload-routine-steps-model-quality-full",
+      "pattern": "^Offloads routine steps to\\s+(?:a\\s+)?(.+?)\\.\\s*Same\\s+(.+?)(?:-level)?\\s+quality,\\s*fewer tokens used(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "trim",
+        "3": "zhPeriod"
+      },
+      "sc": "将常规步骤分流至 {1}。保持 {2} 同级质量，消耗更少 Token{3}",
+      "tw": "將例行步驟分流至 {1}。維持 {2} 同級品質，消耗更少 Token{3}"
+    },
+    {
+      "id": "offload-routine-steps-faster-executor-short",
+      "pattern": "^Offloads routine steps to\\s+(?:a\\s+)?faster executor(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "zhPeriod"
+      },
+      "sc": "将常规步骤分流至更快的执行模型{1}",
+      "tw": "將例行步驟分流至更快的執行模型{1}"
+    },
+    {
+      "id": "offload-routine-steps-short",
+      "pattern": "^Offloads routine steps to\\s+(?:a\\s+)?(.+?)(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "zhPeriod"
+      },
+      "sc": "将常规步骤分流至 {1}{2}",
+      "tw": "將例行步驟分流至 {1}{2}"
+    },
+    {
+      "id": "same-quality-fewer-tokens",
+      "pattern": "^Same quality,\\s*fewer tokens used(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "zhPeriod"
+      },
+      "sc": "保持同等质量，消耗更少 Token{1}",
+      "tw": "維持相同品質，消耗更少 Token{1}"
+    },
+    {
+      "id": "model-may-offload-quality-full",
+      "pattern": "^(.+?)\\s+that may offload routine steps to\\s+(.+?)\\.\\s*Same\\s+(.+?)-level quality,\\s*fewer tokens used(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "trim",
+        "3": "trim",
+        "4": "zhPeriod"
+      },
+      "sc": "{1} 可将例行步骤分流至 {2}。维持 {3} 同级质量，消耗更少 Token{4}",
+      "tw": "{1} 可將例行步驟分流至 {2}。維持 {3} 同級品質，消耗更少 Token{4}"
+    },
+    {
+      "id": "model-may-offload-short",
+      "pattern": "^(.+?)\\s+that may offload routine steps to\\s+(.+?)(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "trim",
+        "3": "zhPeriod"
+      },
+      "sc": "{1} 可将例行步骤分流至 {2}{3}",
+      "tw": "{1} 可將例行步驟分流至 {2}{3}"
+    },
+    {
+      "id": "same-model-level-quality",
+      "pattern": "^Same\\s+(.+?)-level quality,\\s*fewer tokens used(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "zhPeriod"
+      },
+      "sc": "维持 {1} 同级质量，消耗更少 Token{2}",
+      "tw": "維持 {1} 同級品質，消耗更少 Token{2}"
+    },
+    {
+      "id": "detached-at-sha",
+      "pattern": "^Detached at\\s+([0-9a-f]{6,40})$",
+      "flags": "i",
+      "sc": "已分离于 {1}",
+      "tw": "已分離於 {1}"
+    },
+    {
+      "id": "voice-speed",
+      "pattern": "^Voice\\s+speed,\\s+(.+)$",
+      "flags": "i",
+      "sc": "语速，{1}",
+      "tw": "語速，{1}"
+    },
+    {
+      "id": "couldn-t-disconnect",
+      "pattern": "^Couldn['’]t disconnect\\s+(.+?):\\s*(.+)$",
+      "flags": "i",
+      "sc": "无法断开 {1} 的连接：{2}",
+      "tw": "無法中斷 {1} 的連線：{2}"
+    },
+    {
+      "id": "failed-to-load-page",
+      "pattern": "^Failed to load page\\s+(.+?):\\s*(.+)$",
+      "flags": "i",
+      "sc": "加载页面 {1} 失败：{2}",
+      "tw": "載入頁面 {1} 失敗：{2}"
+    },
+    {
+      "id": "more-options-for",
+      "pattern": "^More options for\\s+(.+)$",
+      "flags": "i",
+      "sc": "{1} 的更多选项",
+      "tw": "{1} 的更多選項"
+    },
+    {
+      "id": "opens-new-conv-screen",
+      "pattern": "^Opens the New Conversation screen for this\\s+(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "打开此 {1} 的新会话界面",
+      "tw": "開啟此 {1} 的新對話畫面"
+    },
+    {
+      "id": "plus-n-attachments",
+      "pattern": "^\\+(\\d+)\\s+attachments?$",
+      "flags": "i",
+      "sc": "另有 {1} 个附件",
+      "tw": "另有 {1} 個附件"
+    },
+    {
+      "id": "branch-current",
+      "pattern": "^Branch,\\s*current:\\s*(.+)$",
+      "flags": "i",
+      "sc": "当前分支：{1}",
+      "tw": "目前分支：{1}"
+    },
+    {
+      "id": "github-prefix",
+      "pattern": "^GitHub:\\s*(.+)$",
+      "flags": "i",
+      "sc": "GitHub：{1}",
+      "tw": "GitHub：{1}"
+    },
+    {
+      "id": "ssh-prefix",
+      "pattern": "^SSH:\\s*(.+)$",
+      "flags": "i",
+      "sc": "SSH：{1}",
+      "tw": "SSH：{1}"
+    },
+    {
+      "id": "script-timed-out",
+      "pattern": "^script timed out after\\s+(\\d+)\\s*ms$",
+      "flags": "i",
+      "sc": "脚本于 {1} 毫秒后超时",
+      "tw": "指令碼於 {1} 毫秒後逾時"
+    },
+    {
+      "id": "select-model-current",
+      "pattern": "^Select model,\\s*current:\\s*(.+)$",
+      "flags": "i",
+      "sc": "选择模型，当前：{1}",
+      "tw": "選擇模型，目前：{1}"
+    },
+    {
+      "id": "select-project-current",
+      "pattern": "^Select project,\\s*current:\\s*(.+)$",
+      "flags": "i",
+      "sc": "选择项目，当前：{1}",
+      "tw": "選擇專案，目前：{1}"
+    },
+    {
+      "id": "stop-n-selected",
+      "pattern": "^Stop\\s+(\\d+)\\s+selected$",
+      "flags": "i",
+      "sc": "停止已选中的 {1} 个项目",
+      "tw": "停止已選取的 {1} 個項目"
+    },
+    {
+      "id": "available-for-project",
+      "pattern": "^Available for\\s+(.+?)\\s+project$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "适用于 {1} 项目",
+      "tw": "適用於 {1} 專案"
+    },
+    {
+      "id": "all-permissions-will-be-revoked",
+      "pattern": "^All (.+?) will be revoked\\. The plugin will ask before doing this again\\.$",
+      "flags": "",
+      "sc": "将撤销全部 {1}。插件在再次执行此操作前会先征求您的同意。",
+      "tw": "將撤銷全部 {1}。外掛程式在再次執行此操作前會先徵求您的同意。"
+    },
+    {
+      "id": "dismiss-target",
+      "pattern": "^Dismiss:\\s*(.+)$",
+      "flags": "",
+      "sc": "忽略：{1}",
+      "tw": "關閉：{1}"
+    },
+    {
+      "id": "move-to-dest",
+      "pattern": "^Move to\\s+(.+)$",
+      "flags": "",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "移动到 {1}",
+      "tw": "移至 {1}"
+    },
+    {
+      "id": "no-matching-languages-for",
+      "pattern": "^No matching languages for \"(.+)\"$",
+      "flags": "",
+      "sc": "未找到与“{1}”匹配的语言",
+      "tw": "找不到與「{1}」相符的語言"
+    },
+    {
+      "id": "remove-from-target",
+      "pattern": "^Remove from\\s+(.+)$",
+      "flags": "",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "从 {1} 移除",
+      "tw": "從 {1} 移除"
+    },
+    {
+      "id": "revoke-all-target",
+      "pattern": "^Revoke all:\\s*(.+)$",
+      "flags": "",
+      "sc": "全部撤销：{1}",
+      "tw": "全部撤銷：{1}"
+    },
+    {
+      "id": "revoke-one-target",
+      "pattern": "^Revoke:\\s*(.+)$",
+      "flags": "",
+      "sc": "撤销：{1}",
+      "tw": "撤銷：{1}"
+    },
+    {
+      "id": "your-plan-value",
+      "pattern": "^Your plan:\\s*(.+)$",
+      "flags": "i",
+      "sc": "您的方案：{1}",
+      "tw": "您的方案：{1}"
+    },
+    {
+      "id": "telemetry-off-account",
+      "pattern": "^Telemetry is turned off for your account\\. This means (.+?) does not collect any of your prompts, content, or model responses, but will still collect general usage patterns \\(e\\.g\\., feature adoption, active user counts\\)\\.?$",
+      "flags": "i",
+      "sc": "您的账户已关闭遥测数据收集。这意味着 {1} 不会收集您的任何提示词、内容或模型回复，但仍会收集一般使用模式（例如功能采用率、活跃用户数）。",
+      "tw": "您的帳戶已關閉遙測資料收集。這表示 {1} 不會收集您的任何提示詞、內容或模型回覆，但仍會收集一般使用模式（例如功能採用率、活躍使用者數）。"
+    },
+    {
+      "id": "waiting-command-completion",
+      "pattern": "^Waiting for command completion\\s*\\(up to (\\d+) seconds\\)$",
+      "flags": "i",
+      "sc": "正在等待命令完成（最多 {1} 秒）",
+      "tw": "正在等待指令完成（最多 {1} 秒）"
+    },
+    {
+      "id": "thinking-seconds-ellipsis",
+      "pattern": "^Thinking \\((\\d+)s\\)\\.\\.\\.$",
+      "flags": "i",
+      "sc": "正在思考 ({1} 秒)...",
+      "tw": "正在思考 ({1} 秒)..."
+    },
+    {
+      "id": "still-thinking-seconds",
+      "pattern": "^Still thinking,\\s*(\\d+) seconds$",
+      "flags": "i",
+      "sc": "仍在思考，{1} 秒",
+      "tw": "仍在思考，{1} 秒"
+    },
+    {
+      "id": "working-dot-seconds",
+      "pattern": "^Working\\s*·\\s*(\\d+)s$",
+      "flags": "i",
+      "sc": "工作中 · {1} 秒",
+      "tw": "工作中 · {1} 秒"
+    },
+    {
+      "id": "daily-at-time",
+      "pattern": "^Daily at\\s+(.+)$",
+      "flags": "i",
+      "sc": "每天 {1}",
+      "tw": "每天 {1}"
+    },
+    {
+      "id": "monthly-on-the-day-at-time",
+      "pattern": "^Monthly on the\\s+(.+?)\\s+at\\s+(.+)$",
+      "flags": "i",
+      "sc": "每月 {1} {2}",
+      "tw": "每月 {1} {2}"
+    },
+    {
+      "id": "n-attachments-parens",
+      "pattern": "^(\\d+)\\s+attachment\\(s\\)$",
+      "flags": "i",
+      "sc": "{1} 个附件",
+      "tw": "{1} 個附件"
+    },
+    {
+      "id": "n-archived-conversations",
+      "pattern": "^(\\d+)\\s+archived conversations?$",
+      "flags": "i",
+      "sc": "{1} 个已归档会话",
+      "tw": "{1} 個已封存對話"
+    },
+    {
+      "id": "n-background-tasks",
+      "pattern": "^(\\d+)\\s+background tasks?$",
+      "flags": "i",
+      "sc": "{1} 个后台任务",
+      "tw": "{1} 個背景任務"
+    },
+    {
+      "id": "n-browser-steps",
+      "pattern": "^(\\d+)\\s+browser steps?$",
+      "flags": "i",
+      "sc": "{1} 个浏览器步骤",
+      "tw": "{1} 個瀏覽器步驟"
+    },
+    {
+      "id": "n-models-selected",
+      "pattern": "^(\\d+)\\s+models?\\s+selected$",
+      "flags": "i",
+      "sc": "已选择 {1} 个模型",
+      "tw": "已選取 {1} 個模型"
+    },
+    {
+      "id": "n-waiting-on-you",
+      "pattern": "^(\\d+)\\s+waiting on you$",
+      "flags": "i",
+      "sc": "{1} 项待您处理",
+      "tw": "{1} 項待您處理"
+    },
+    {
+      "id": "n-files-with-changes",
+      "pattern": "^(\\d+)\\s+Files?\\s+With Changes$",
+      "flags": "i",
+      "sc": "{1} 个文件有更改",
+      "tw": "{1} 個檔案有變更"
+    },
+    {
+      "id": "n-lines-added-removed",
+      "pattern": "^(\\d+)\\s+lines?\\s+added,\\s*(\\d+)\\s+lines?\\s+removed$",
+      "flags": "i",
+      "sc": "新增 {1} 行，删除 {2} 行",
+      "tw": "新增 {1} 行，移除 {2} 行"
+    },
+    {
+      "id": "n-tasks-running",
+      "pattern": "^(\\d+)\\s+tasks?\\s+running$",
+      "flags": "i",
+      "sc": "{1} 个任务运行中",
+      "tw": "{1} 個任務執行中"
+    },
+    {
+      "id": "n-mcp-servers-failed",
+      "pattern": "^(\\d+)\\s+MCP servers? failed to start$",
+      "flags": "i",
+      "sc": "{1} 个 MCP 服务器启动失败",
+      "tw": "{1} 個 MCP 伺服器啟動失敗"
+    },
+    {
+      "id": "added-mcp-server-failed",
+      "pattern": "^Added MCP server \"(.+?)\",\\s*but it failed to start:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已添加 MCP 服务器“{1}”，但启动失败：{2}",
+      "tw": "已新增 MCP 伺服器「{1}」，但啟動失敗：{2}"
+    },
+    {
+      "id": "mcp-server-auth-account",
+      "pattern": "^MCP server (.+?) requires authentication:\\s*sign in to \"(.+?)\" in the Accounts section of plugin \"(.+?)\"$",
+      "flags": "i",
+      "sc": "MCP 服务器 {1} 需要身份验证：请在“{3}”插件的“账户”部分登录“{2}”",
+      "tw": "MCP 伺服器 {1} 需要身分驗證：請在「{3}」外掛程式的「帳戶」區段中登入「{2}」"
+    },
+    {
+      "id": "mcp-server-requires-auth",
+      "pattern": "^MCP server (.+?) requires authentication$",
+      "flags": "i",
+      "sc": "MCP 服务器 {1} 需要身份验证",
+      "tw": "MCP 伺服器 {1} 需要身分驗證"
+    },
+    {
+      "id": "n-customizations-failed",
+      "pattern": "^(\\d+)\\s+customizations? failed to load$",
+      "flags": "i",
+      "sc": "{1} 项自定义项加载失败",
+      "tw": "{1} 項自訂項目載入失敗"
+    },
+    {
+      "id": "n-folders-invalid-locations",
+      "pattern": "^(\\d+)\\s+folders? in this project could not be loaded because their locations are invalid\\.$",
+      "flags": "i",
+      "sc": "此项目中有 {1} 个文件夹因位置无效而无法加载。",
+      "tw": "此專案中有 {1} 個資料夾因位置無效而無法載入。"
+    },
+    {
+      "id": "ext-file-uploads-remote",
+      "pattern": "^(.+?) file uploads are not currently supported in remote mode$",
+      "flags": "i",
+      "sc": "远程模式暂不支持上传 {1} 文件",
+      "tw": "遠端模式目前不支援上傳 {1} 檔案"
+    },
+    {
+      "id": "pushed-n-commits",
+      "pattern": "^Pushed (\\d+) commits? to (.+?)\\.?$",
+      "flags": "i",
+      "sc": "已推送 {1} 个提交到 {2}。",
+      "tw": "已推送 {1} 筆提交至 {2}。"
+    },
+    {
+      "id": "pushed-to-branch",
+      "pattern": "^Pushed to (.+?)\\.?$",
+      "flags": "i",
+      "sc": "已推送到 {1}。",
+      "tw": "已推送至 {1}。"
+    },
+    {
+      "id": "published-to-origin",
+      "pattern": "^Published (.+?) to origin\\.?$",
+      "flags": "i",
+      "sc": "已发布 {1} 至 origin。",
+      "tw": "已發布 {1} 至 origin。"
+    },
+    {
+      "id": "committed-to-ref",
+      "pattern": "^Committed to (.+?)\\.?$",
+      "flags": "i",
+      "sc": "已提交到 {1}。",
+      "tw": "已提交至 {1}。"
+    },
+    {
+      "id": "amended-commit-on",
+      "pattern": "^Amended commit on (.+?)\\.?$",
+      "flags": "i",
+      "sc": "已修订 {1} 上的提交。",
+      "tw": "已修訂 {1} 上的提交。"
+    },
+    {
+      "id": "checked-out-in",
+      "pattern": "^Checked out in (.+)$",
+      "flags": "i",
+      "sc": "已在 {1} 检出",
+      "tw": "已於 {1} 簽出"
+    },
+    {
+      "id": "ran-command",
+      "pattern": "^Ran command:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已运行命令：{1}",
+      "tw": "已執行指令：{1}"
+    },
+    {
+      "id": "used-mcp-tool",
+      "pattern": "^Used MCP tool:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已使用 MCP 工具：{1}",
+      "tw": "已使用 MCP 工具：{1}"
+    },
+    {
+      "id": "used-tool",
+      "pattern": "^Used tool:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已使用工具：{1}",
+      "tw": "已使用工具：{1}"
+    },
+    {
+      "id": "searched-for-files",
+      "pattern": "^Searched for files:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已搜索文件：{1}",
+      "tw": "已搜尋檔案：{1}"
+    },
+    {
+      "id": "opened-browser",
+      "pattern": "^Opened browser:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已打开浏览器：{1}",
+      "tw": "已開啟瀏覽器：{1}"
+    },
+    {
+      "id": "viewed-target",
+      "pattern": "^Viewed (.+)$",
+      "flags": "i",
+      "sc": "已查看 {1}",
+      "tw": "已檢視 {1}"
+    },
+    {
+      "id": "listed-directory",
+      "pattern": "^Listed directory (.+)$",
+      "flags": "i",
+      "sc": "已列出目录 {1}",
+      "tw": "已列出目錄 {1}"
+    },
+    {
+      "id": "read-url",
+      "pattern": "^Read URL:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已读取 URL：{1}",
+      "tw": "已讀取網址：{1}"
+    },
+    {
+      "id": "invoked-subagent",
+      "pattern": "^Invoked subagent:\\s*(.+)$",
+      "flags": "i",
+      "sc": "已调用子智能体：{1}",
+      "tw": "已呼叫子代理：{1}"
+    },
+    {
+      "id": "generated-image-path",
+      "pattern": "^Generated image:\\s*\"(.+)\"$",
+      "flags": "i",
+      "sc": "已生成图片：“{1}”",
+      "tw": "已產生圖片：「{1}」"
+    },
+    {
+      "id": "agent-finished-summary",
+      "pattern": "^Agent finished:\\s*(.+)$",
+      "flags": "i",
+      "sc": "智能体已完成：{1}",
+      "tw": "代理已完成：{1}"
+    },
+    {
+      "id": "side-question-failed",
+      "pattern": "^Side question failed:\\s*(.+)$",
+      "flags": "i",
+      "sc": "侧边提问失败：{1}",
+      "tw": "側邊提問失敗：{1}"
+    },
+    {
+      "id": "side-question-conversation",
+      "pattern": "^Side question \\(conversation (.+?)\\):\\s*(.+)$",
+      "flags": "i",
+      "sc": "侧边提问（会话 {1}）：{2}",
+      "tw": "側邊提問（對話 {1}）：{2}"
+    },
+    {
+      "id": "credentials-expire-in",
+      "pattern": "^Credentials expire in (.+?)\\. Refresh credentials to keep this automation running$",
+      "flags": "i",
+      "transforms": {
+        "1": "usageDuration"
+      },
+      "sc": "凭据将在 {1}后过期。请刷新凭据以保持此自动化任务运行",
+      "tw": "憑證將於 {1}後過期。請重新整理憑證以維持此自動化任務執行"
+    },
+    {
+      "id": "connect-account-for-automation",
+      "pattern": "^Connect an account for (.+?) so the agent can run automations\\.$",
+      "flags": "i",
+      "sc": "请为 {1} 连接账户，以便智能体运行自动化任务。",
+      "tw": "請為 {1} 連結帳戶，以便代理執行自動化任務。"
+    },
+    {
+      "id": "needs-sign-in-before-use",
+      "pattern": "^(.+?) needs you to sign in before it can be used\\.$",
+      "flags": "i",
+      "sc": "{1} 需要您先登录后才能使用。",
+      "tw": "{1} 需要您先登入後才能使用。"
+    },
+    {
+      "id": "no-messages-last-n-steps",
+      "pattern": "^No messages in last (\\d+) steps\\s*(?:·|—|,)\\s*load (?:more|older)$",
+      "flags": "i",
+      "sc": "最近 {1} 步无消息 · 加载更早消息",
+      "tw": "最近 {1} 步沒有訊息 · 載入更早訊息"
+    },
+    {
+      "id": "no-visible-messages-last-n-steps",
+      "pattern": "^No visible messages in last (\\d+) steps\\. Activate Load older messages to continue\\.$",
+      "flags": "i",
+      "sc": "最近 {1} 步没有可见消息。请点击“加载更早的消息”以继续。",
+      "tw": "最近 {1} 步沒有可見訊息。請點選「載入更早的訊息」以繼續。"
+    },
+    {
+      "id": "file-exceeds-mb-display-limit",
+      "pattern": "^File exceeds the (\\d+)MB display limit \\((\\d+)MB\\), so it can't be opened or downloaded here\\.$",
+      "flags": "i",
+      "sc": "文件超过 {1}MB 显示上限（{2}MB），因此无法在此打开或下载。",
+      "tw": "檔案超過 {1}MB 顯示上限（{2}MB），因此無法在此開啟或下載。"
+    },
+    {
+      "id": "file-exceeds-bytes",
+      "pattern": "^File exceeds (\\d+) bytes \\((\\d+) bytes\\)$",
+      "flags": "i",
+      "sc": "文件超过 {1} 字节（{2} 字节）",
+      "tw": "檔案超過 {1} 位元組（{2} 位元組）"
+    },
+    {
+      "id": "recording-exceeds-15mb",
+      "pattern": "^Recording exceeds 15MB limit \\((\\d+)MB\\)$",
+      "flags": "i",
+      "sc": "录音超过 15MB 上限（{1}MB）",
+      "tw": "錄音超過 15MB 上限（{1}MB）"
+    },
+    {
+      "id": "total-media-exceeds-mb",
+      "pattern": "^Total media size exceeds (\\d+)MB limit$",
+      "flags": "i",
+      "sc": "媒体总大小超过 {1}MB 上限",
+      "tw": "媒體總大小超過 {1}MB 上限"
+    },
+    {
+      "id": "server-ip-not-found",
+      "pattern": "^(.+?)'s server IP address could not be found\\.$",
+      "flags": "i",
+      "sc": "找不到 {1} 的服务器 IP 地址。",
+      "tw": "找不到 {1} 的伺服器 IP 位址。"
+    },
+    {
+      "id": "host-refused-connect",
+      "pattern": "^(.+?) refused to connect\\.$",
+      "flags": "i",
+      "sc": "{1} 拒绝连接。",
+      "tw": "{1} 拒絕連線。"
+    },
+    {
+      "id": "host-took-too-long",
+      "pattern": "^(.+?) took too long to respond\\.$",
+      "flags": "i",
+      "sc": "{1} 响应时间过长。",
+      "tw": "{1} 回應時間過長。"
+    },
+    {
+      "id": "host-not-find-page",
+      "pattern": "^(.+?) could not find the requested page\\.$",
+      "flags": "i",
+      "sc": "{1} 找不到请求的页面。",
+      "tw": "{1} 找不到所要求的頁面。"
+    },
+    {
+      "id": "host-unable-handle-request",
+      "pattern": "^(.+?) is currently unable to handle this request\\.$",
+      "flags": "i",
+      "sc": "{1} 当前无法处理此请求。",
+      "tw": "{1} 目前無法處理這項要求。"
+    },
+    {
+      "id": "deleted-cookies-for",
+      "pattern": "^Deleted cookies for (.+)$",
+      "flags": "i",
+      "sc": "已删除 {1} 的 Cookie",
+      "tw": "已刪除 {1} 的 Cookie"
+    },
+    {
+      "id": "moved-conversation",
+      "pattern": "^Moved conversation (.+)$",
+      "flags": "i",
+      "sc": "已移动会话 {1}",
+      "tw": "已移動對話 {1}"
+    },
+    {
+      "id": "adding-plugins-from",
+      "pattern": "^Adding plugins from (.+)$",
+      "flags": "i",
+      "sc": "正在从 {1} 添加插件",
+      "tw": "正在從 {1} 新增外掛程式"
+    },
+    {
+      "id": "no-connectors-match",
+      "pattern": "^No connectors match \"(.+)\"$",
+      "flags": "i",
+      "sc": "没有匹配“{1}”的连接器",
+      "tw": "沒有符合「{1}」的連接器"
+    },
+    {
+      "id": "view-help-side-questions",
+      "pattern": "^View (\\d+) help(?: items?)? and (\\d+) side questions?$",
+      "flags": "i",
+      "sc": "查看 {1} 条帮助和 {2} 个侧边提问",
+      "tw": "檢視 {1} 項說明與 {2} 個側邊提問"
+    },
+    {
+      "id": "work-locally-on",
+      "pattern": "^Work locally on (.+)$",
+      "flags": "i",
+      "sc": "在本地处理 {1}",
+      "tw": "在本機處理 {1}"
+    },
+    {
+      "id": "worktree-from",
+      "pattern": "^Worktree from (.+)$",
+      "flags": "i",
+      "sc": "建立 Worktree：{1}",
+      "tw": "建立 Worktree：{1}"
+    },
+    {
+      "id": "auto-create-vcs-workspace",
+      "pattern": "^Automatically create a new (.+?) workspace when the conversation starts$",
+      "flags": "i",
+      "sc": "会话开始时自动创建新的 {1} 工作区",
+      "tw": "對話開始時自動建立新的 {1} 工作區"
+    },
+    {
+      "id": "triggered-automation",
+      "pattern": "^Triggered (.+)$",
+      "flags": "",
+      "sc": "已触发 {1}",
+      "tw": "已觸發 {1}"
+    },
+    {
+      "id": "n-days-dynamic",
+      "pattern": "^(\\d+)\\s+days$",
+      "flags": "i",
+      "sc": "{1} 天",
+      "tw": "{1} 天"
+    },
+    {
+      "id": "name-download-progress",
+      "pattern": "^(.+?) download progress$",
+      "flags": "i",
+      "sc": "{1} 下载进度",
+      "tw": "{1} 下載進度"
+    },
+    {
+      "id": "name-color-picker",
+      "pattern": "^(.+?) color picker$",
+      "flags": "i",
+      "sc": "{1} 颜色选择器",
+      "tw": "{1} 色彩選擇器"
+    },
+    {
+      "id": "error-colon-msg",
+      "pattern": "^Error:\\s*(.+)$",
+      "flags": "",
+      "sc": "错误：{1}",
+      "tw": "錯誤：{1}"
+    },
+    {
+      "id": "showing-b-of-c",
+      "pattern": "^(.+?),\\s*showing (\\d+) of (\\d+)$",
+      "flags": "i",
+      "sc": "{1}，正在显示第 {2} / {3} 项",
+      "tw": "{1}，目前顯示 {2} / {3} 項"
+    },
+    {
+      "id": "annotation-on-page",
+      "pattern": "^(.+?) annotation on page (\\d+)$",
+      "flags": "i",
+      "sc": "第 {2} 页的 {1} 批注",
+      "tw": "第 {2} 頁的 {1} 註解"
+    },
+    {
+      "id": "show-n-more-subagents",
+      "pattern": "^Show (\\d+) more subagents?$",
+      "flags": "i",
+      "sc": "显示另外 {1} 个子代理",
+      "tw": "顯示另外 {1} 個子代理"
+    },
+    {
+      "id": "plus-n-more-show-all",
+      "pattern": "^\\+(\\d+) more \\(Show all\\)$",
+      "flags": "i",
+      "sc": "另外 +{1} 项（显示全部）",
+      "tw": "另外 +{1} 項（顯示全部）"
+    },
+    {
+      "id": "stop-n-items-confirm",
+      "pattern": "^Stop (\\d+) items?\\?$",
+      "flags": "i",
+      "sc": "确定要停止 {1} 个项目吗？",
+      "tw": "確定要停止 {1} 個項目嗎？"
+    },
+    {
+      "id": "relaunch-finish-screen-recording",
+      "pattern": "^Relaunch (.+?) to finish Screen Recording\\.$",
+      "flags": "i",
+      "sc": "请重新启动 {1} 以完成“屏幕录制”设置。",
+      "tw": "請重新啟動 {1} 以完成「螢幕錄製」設定。"
+    },
+    {
+      "id": "agents-created-by-automation-toast",
+      "pattern": "^Agents created by this automation run in a dedicated (.+?) with its own permissions\\. You can change the permissions in the (.+?) settings page\\.$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "lookupOrKeep"
+      },
+      "sc": "此自动化创建的智能体会在专用的 {1} 中运行，并拥有独立权限。您可以在 {2} 设置页面中更改权限。",
+      "tw": "此自動化建立的代理會在專用的 {1} 中執行，並擁有獨立權限。您可以在 {2} 設定頁面中變更權限。"
+    },
+    {
+      "id": "agents-created-by-entity-toast",
+      "pattern": "^Agents created by this (.+?) run in a dedicated (.+?) with its own permissions\\. You can change the permissions in the (.+?) settings page\\.$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "lookupOrKeep",
+        "3": "lookupOrKeep"
+      },
+      "sc": "此 {1} 创建的智能体会在专用的 {2} 中运行，并拥有独立权限。您可以在 {3} 设置页面中更改权限。",
+      "tw": "此 {1} 建立的代理會在專用的 {2} 中執行，並擁有獨立權限。您可以在 {3} 設定頁面中變更權限。"
+    },
+    {
+      "id": "see-doc-link",
+      "pattern": "^See (.+?): (https?://\\S+)$",
+      "flags": "i",
+      "sc": "请参阅 {1}：{2}",
+      "tw": "請參閱 {1}：{2}"
+    },
+    {
+      "id": "v238-env-global-secrets-and-vars",
+      "pattern": "^Configure global network secrets and environment variables for your\\s+(.+?)\\s+environments(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "zhPeriod"
+      },
+      "sc": "配置 {1} 环境的全局网络密钥和环境变量{2}",
+      "tw": "設定 {1} 環境的全域網路機密與環境變數{2}"
+    },
+    {
+      "id": "v238-env-global-secrets-only",
+      "pattern": "^Configure global network secrets for your\\s+(.+?)\\s+environments(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "zhPeriod"
+      },
+      "sc": "配置 {1} 环境的全局网络密钥{2}",
+      "tw": "設定 {1} 環境的全域網路機密{2}"
+    },
+    {
+      "id": "v238-replace-env-var",
+      "pattern": "^Replace environment variable:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "替换环境变量：{1}",
+      "tw": "取代環境變數：{1}"
+    },
+    {
+      "id": "v238-replace-secret",
+      "pattern": "^Replace secret:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "替换密钥：{1}",
+      "tw": "取代機密：{1}"
+    },
+    {
+      "id": "v238-project-colon",
+      "pattern": "^Project:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "项目：{1}",
+      "tw": "專案：{1}"
+    },
+    {
+      "id": "v238-plugin-colon",
+      "pattern": "^Plugin:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "插件：{1}",
+      "tw": "外掛程式：{1}"
+    },
+    {
+      "id": "v238-location-colon",
+      "pattern": "^Location:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "位置：{1}",
+      "tw": "位置：{1}"
+    },
+    {
+      "id": "v238-permission-colon",
+      "pattern": "^Permission:\\s*(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "权限：{1}",
+      "tw": "權限：{1}"
+    },
+    {
+      "id": "v238-use-banked-reset-left",
+      "pattern": "^Use banked reset\\s*\\((\\d+)\\s+left\\)$",
+      "flags": "i",
+      "sc": "使用备用重置（剩余 {1} 次）",
+      "tw": "使用備用重置（剩餘 {1} 次）"
+    },
+    {
+      "id": "v238-count-left",
+      "pattern": "^(\\d+)\\s+left$",
+      "flags": "i",
+      "sc": "剩余 {1} 次",
+      "tw": "剩餘 {1} 次"
+    },
+    {
+      "id": "v238-reset-n-overrides",
+      "pattern": "^Reset\\s+(\\d+)\\s+overrides?$",
+      "flags": "i",
+      "sc": "重置 {1} 项覆盖",
+      "tw": "重設 {1} 項覆寫"
+    },
+    {
+      "id": "v238-delete-all-scope-data",
+      "pattern": "^Delete all\\s+(.+?)\\s+data(\\??)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "删除所有 {1} 数据{2}",
+      "tw": "刪除所有 {1} 資料{2}"
+    },
+    {
+      "id": "v238-permanently-delete-scope-data",
+      "pattern": "^Permanently delete your\\s+(.+?)\\s+conversations, projects, scheduled tasks, connected plugins and settings\\. Data in the desktop app and your Google account are not affected(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "zhPeriod"
+      },
+      "sc": "永久删除你的 {1} 对话、项目、定时任务、已连接插件和设置。桌面应用和你的 Google 账号中的数据不受影响{2}",
+      "tw": "永久刪除你的 {1} 對話、專案、排程任務、已連結外掛程式與設定。桌面應用程式與 Google 帳號中的資料不會受到影響{2}"
+    },
+    {
+      "id": "v238-controls-permissions-for-scope",
+      "pattern": "^Controls permissions for\\s+(.+?)\\s+conversations(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep",
+        "2": "zhPeriod"
+      },
+      "sc": "控制 {1} 对话的权限{2}",
+      "tw": "控制 {1} 對話的權限{2}"
+    },
+    {
+      "id": "v238-trust-folders-in",
+      "pattern": "^Trust folders in\\s+(.+?)\\?$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "信任 {1} 中的文件夹？",
+      "tw": "要信任 {1} 中的資料夾嗎？"
+    },
+    {
+      "id": "v238-always-allow-still-asks",
+      "pattern": "^Always allow\\s+(.+?)\\s*\\(still asks before deleting or sending\\)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "始终允许 {1}（删除或发送前仍会询问）",
+      "tw": "一律允許 {1}（刪除或傳送前仍會先詢問）"
+    },
+    {
+      "id": "v238-never-allow-target",
+      "pattern": "^Never allow\\s+(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim"
+      },
+      "sc": "永不允许 {1}",
+      "tw": "永不允許 {1}"
+    },
+    {
+      "id": "v238-changes-after-restarting",
+      "pattern": "^Changes take effect after restarting\\s+(.+?)(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "zhPeriod"
+      },
+      "sc": "更改将在重启 {1} 后生效{2}",
+      "tw": "變更將在重新啟動 {1} 後生效{2}"
+    },
+    {
+      "id": "v238-manage-app-settings",
+      "pattern": "^Manage\\s+(.+?)\\s+app settings(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "zhPeriod"
+      },
+      "sc": "管理 {1} 应用设置{2}",
+      "tw": "管理 {1} 應用程式設定{2}"
+    },
+    {
+      "id": "v238-enter-to-continue-oauth",
+      "pattern": "^Enter your\\s+(.+?)\\s+to continue to OAuth sign-in(\\.?)$",
+      "flags": "i",
+      "transforms": {
+        "1": "trim",
+        "2": "zhPeriod"
+      },
+      "sc": "输入你的 {1} 以继续 OAuth 登录{2}",
+      "tw": "輸入你的 {1} 以繼續進行 OAuth 登入{2}"
+    }
+  ],
+  "attrDynamicRules": [
+    {
+      "id": "attr-applied",
+      "pattern": "^Applied\\s+(.+)$",
+      "flags": "i",
+      "sc": "已应用 {1}",
+      "tw": "已套用 {1}"
+    },
+    {
+      "id": "attr-add",
+      "pattern": "^Add\\s+(.+)$",
+      "flags": "i",
+      "sc": "添加 {1}",
+      "tw": "新增 {1}"
+    },
+    {
+      "id": "attr-cancel",
+      "pattern": "^Cancel\\s+(.+)$",
+      "flags": "i",
+      "sc": "取消 {1}",
+      "tw": "取消 {1}"
+    },
+    {
+      "id": "attr-close",
+      "pattern": "^Close\\s+(.+)$",
+      "flags": "i",
+      "sc": "关闭 {1}",
+      "tw": "關閉 {1}"
+    },
+    {
+      "id": "attr-configure-values-missing",
+      "pattern": "^Configure\\s+(.+?),\\s*values missing$",
+      "flags": "i",
+      "sc": "配置 {1}（缺少值）",
+      "tw": "設定 {1}（缺少值）"
+    },
+    {
+      "id": "attr-configure",
+      "pattern": "^Configure\\s+(.+)$",
+      "flags": "i",
+      "sc": "配置 {1}",
+      "tw": "設定 {1}"
+    },
+    {
+      "id": "attr-connect",
+      "pattern": "^Connect\\s+(.+)$",
+      "flags": "i",
+      "sc": "连接 {1}",
+      "tw": "連線 {1}"
+    },
+    {
+      "id": "attr-disconnect",
+      "pattern": "^Disconnect\\s+(.+)$",
+      "flags": "i",
+      "sc": "断开连接 {1}",
+      "tw": "中斷連線 {1}"
+    },
+    {
+      "id": "attr-delete",
+      "pattern": "^Delete\\s+(.+)$",
+      "flags": "i",
+      "sc": "删除 {1}",
+      "tw": "刪除 {1}"
+    },
+    {
+      "id": "attr-enable",
+      "pattern": "^Enable\\s+(.+)$",
+      "flags": "i",
+      "sc": "启用 {1}",
+      "tw": "啟用 {1}"
+    },
+    {
+      "id": "attr-install",
+      "pattern": "^Install\\s+(.+)$",
+      "flags": "i",
+      "sc": "安装 {1}",
+      "tw": "安裝 {1}"
+    },
+    {
+      "id": "attr-keep",
+      "pattern": "^Keep:\\s*(.+)$",
+      "flags": "i",
+      "sc": "保留：{1}",
+      "tw": "保留：{1}"
+    },
+    {
+      "id": "attr-label-for",
+      "pattern": "^Label for\\s+(.+)$",
+      "flags": "i",
+      "sc": "{1} 的标签",
+      "tw": "{1} 的標籤"
+    },
+    {
+      "id": "attr-new",
+      "pattern": "^New\\s+(.+)$",
+      "flags": "i",
+      "sc": "新建 {1}",
+      "tw": "新增 {1}"
+    },
+    {
+      "id": "attr-open",
+      "pattern": "^Open\\s+(.+)$",
+      "flags": "i",
+      "sc": "打开 {1}",
+      "tw": "開啟 {1}"
+    },
+    {
+      "id": "attr-reconnect",
+      "pattern": "^Reconnect\\s+(.+)$",
+      "flags": "i",
+      "sc": "重新连接 {1}",
+      "tw": "重新連線 {1}"
+    },
+    {
+      "id": "attr-remove",
+      "pattern": "^Remove\\s+(.+)$",
+      "flags": "i",
+      "sc": "移除 {1}",
+      "tw": "移除 {1}"
+    },
+    {
+      "id": "attr-restart",
+      "pattern": "^Restart\\s+(.+)$",
+      "flags": "i",
+      "sc": "重启 {1}",
+      "tw": "重新啟動 {1}"
+    },
+    {
+      "id": "attr-stop-confirm",
+      "pattern": "^Stop\\s+(.+?)\\?$",
+      "flags": "i",
+      "sc": "确定要停止 {1} 吗？",
+      "tw": "確定要停止 {1} 嗎？"
+    },
+    {
+      "id": "attr-stop",
+      "pattern": "^Stop\\s+(.+)$",
+      "flags": "i",
+      "sc": "停止 {1}",
+      "tw": "停止 {1}"
+    },
+    {
+      "id": "attr-toggle",
+      "pattern": "^Toggle\\s+(.+)$",
+      "flags": "i",
+      "sc": "切换 {1}",
+      "tw": "切換 {1}"
+    },
+    {
+      "id": "attr-view",
+      "pattern": "^View\\s+(.+)$",
+      "flags": "i",
+      "sc": "查看 {1}",
+      "tw": "檢視 {1}"
+    },
+    {
+      "id": "attr-show",
+      "pattern": "^Show\\s+(.+)$",
+      "flags": "i",
+      "transforms": {
+        "1": "lookupOrKeep"
+      },
+      "sc": "显示 {1}",
+      "tw": "顯示 {1}"
+    }
+  ]
+}

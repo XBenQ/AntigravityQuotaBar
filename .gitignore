@@ -1,0 +1,21 @@
+# 個人對話紀錄與隱私資料（嚴禁上傳至公開儲存庫）
+data/
+logs/
+*.log
+
+# 本機官方 app.asar 備份與版本快照（體積龐大，各電腦會自動備份自己的版本）
+backups/
+release/
+
+# 個人專案交接歷程與快取
+PROJECT_HISTORY.md
+PROJECT_HISTORY (*).md
+.mindmap-shared.json
+
+# 系統與暫存檔案
+*.tmp
+*.tmp.*
+*.bak
+.DS_Store
+Thumbs.db
+node_modules/

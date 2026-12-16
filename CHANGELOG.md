@@ -1,0 +1,80 @@
+# Changelog
+
+## `v1.5.0` — 2026-12-14
+### Added
+- **新增「送出前省量檢查」**：對話訊息送出前先判斷目前模型／思考強度與用量是否太浪費，太浪費時彈出建議視窗，使用者選擇後才送出。
+  - `src/quota-monitor-renderer.js`：攔截 `SendUserCascadeMessage` / `StartCascade` 請求（`gatedSend`），彈出「改用建議模型送出／照原模型送出／取消（不送出）」三選一視窗（`Esc` = 取消、30 分鐘內同對話同模型選擇「照原模型」不再重複詢問、可一鍵「不再提醒」）。「改用建議模型」僅改寫該則訊息請求內的模型 ID（由 `GetUserStatus` 的 `clientModelConfigs` 建立 ID↔名稱對照）；無法改寫時視窗會提示改至對話框模型選單手動切換。解析或改寫任何環節失敗一律「失效開放」，照原樣送出，絕不卡住使用者。
+  - `src/model-advisor.js`：新增純函式 `analyzePreSendRecommendation`（依提示詞長度／關鍵字／程式碼區塊、目前模型與強度、模型剩餘配額、可選的此對話歷史脈絡判斷，建議嚴格限現行可用模型與其支援強度）、`buildModelIdMap`、`extractSendRequestInfo`、`rewriteModelInBody`、`resolveRecommendedModelId`。
+  - 面板新增「送出前省量檢查 開啟／關閉」開關（`prefs.preSendAdvice`，預設開啟）；視窗開啟時同步沿用 `v1.4.1` 的原生圖層置頂機制避免被瀏覽器蓋住。
+  - 全程本機判斷，零 LLM 呼叫、零配額消耗。
+- 備份 `v1.4.1` 原檔至 `backups/v1.4.1/`（`model-advisor.js` 為純增量擴充）；測試擴充至 15 項並全數通過。
+
+## `v1.4.1` — 2026-12-14
+### Fixed
+- **修正詳細資料出現「對話 xxxxxxxx」編號問題，全面還原原本對話名稱**：
+  - 查明 `39` 筆編號對話全數為背景子代理（如 `audio-transcriber`、`browser`、`research`、`image-generator`、`firestore-rules-author`），其 `conversation_summaries.db` 之 `title` 為空字串、實際透過 `parent_conversation_id` 隸屬於原對話。
+  - 升級 `src/usage-recovery.js` 與 `src/conversation-usage.js`：解析 `parent_conversation_id`、`nesting_depth`、`agent_name` 與 `preview`，新增純函式 `rollupSubagentsIntoParents()` 將子代理 Token、呼叫次數、費用與模型明細精準歸併回其所屬原本對話名稱（本機實測 220 筆原始紀錄歸併為 181 個真實對話＋39 個子代理、殘留編號數 `0`、總 Token `2.172B` 100% 守恆）。
+  - 於 `src/quota-monitor-renderer.js` 對話卡片顯示 `含 N 個子代理` 標籤，點擊展開可同時檢視分模型與各子代理耗量明細。
+- **修正右側開啟內建瀏覽器時，小工具下拉面板與詳細視窗被瀏覽器蓋住的問題**：
+  - 於 `src/quota-monitor-main.js` 實作安全掛鉤宿主 `wcvZOrderController.isElevationBlocked`（`setQuotaOverlayOpen`）與 IPC `agy-quota-bar:set-overlay-open`，並於 `src/installer.js` Preload 暴露 `window.agyQuotaMonitor.setOverlayOpen`。
+  - 當小工具下拉面板或詳細統計視窗開啟時，自動透過 `reconcileWindow` 將右側瀏覽器 `WebContentsView` 與事件攔截層降回 `hubView` 下層（不破壞宿主自身 `windowPortalOpen` 狀態），確保小工具永遠浮於最上層且點擊／捲動完全暢通；關閉或頁面卸載時即時還原。
+- 備份 `v1.4.0` 原檔至 `backups/v1.4.0/`；擴充 `test/quota-monitor.test.js` 至 13 項單元測試並全數通過。
+
+## `v1.4.0` — 2026-12-14
+### Fixed
+- **徹底解決更新後「詳細資料」紀錄消失／縮水問題並找回全部 209 個歷史對話**：
+  - 查明根因：(1) Antigravity 的 `GetAllCascadeTrajectories` 僅回傳最近約 50 筆對話，舊版未將先前記錄的歷史快取合併回清單，導致較早對話隨時間與排程任務推送而從畫面消失；(2) 更新重啟冷啟動或點「重新整理」遇到空回傳時會將既有紀錄覆寫歸零，且服務尚未就緒時未先顯示既有快取；(3) 預設時間區間固定鎖死 `近 7 天` 且重啟即重置。
+  - 新增純 JS 離線搶救與永久封存模組 `src/usage-recovery.js`（打包為 `dist/quota-monitor-usage-recovery.js`）：直接唯讀解碼 `~/.gemini/antigravity/conversation_summaries.db` 與 `conversations/*.db` 內之 `gen_metadata` Protobuf 紀錄（與即時 RPC 數值 100% 一致），並整合 `pricing_ledger_v1.json` 備援。
+  - 實作**嚴格單調合併（Monotonic Merge）與雙重永久封存**：既有非零 Token／呼叫次數絕不被 0 或較小數值覆寫；寫入前自動建立 `.bak.json` 滾動備份並雙寫至 `%LOCALAPPDATA%\AntigravityQuotaBar\conv-usage-cache-v1.json` 與專案永久封存檔 `data/usage-history-archive.json`；每次執行一鍵修復／更新前皆自動先同步保護全部歷史紀錄。
+  - 本機實機搶救完成：快取紀錄由 `50` 筆完整找回至 **`209` 個歷史對話**（含 `170` 個具 Token 消耗對話、累計 `11,470` 次呼叫、約 `2.126B` Token，涵蓋 `2026-10-30` 至今）。
+### Changed
+- **自動同步頻率調整為 `1 / 5 / 10 分`（保留 `僅手動`）**：更新 `src/quota-monitor-main.js` 與 `src/quota-monitor-renderer.js` 同步選項，並自動將舊版已存設定平順遷移（`3 分 → 1 分`、`15/30 分 → 10 分`）。
+- **詳細資料視窗時間區間體驗優化**：持久化儲存使用者選擇的 `detailRange`（預設 `全部`），並在時間按鈕即時顯示各區間對話筆數（`今日 (N)`／`近 7 天 (N)`／`近 30 天 (N)`／`全部 (N)`）與頁尾永久封存統計；服務剛重啟尚未就緒時立即退回顯示完整本機封存歷史。
+### Added
+- 新增 CLI 指令 `node src/installer.js --recover-usage` 與 `npm.cmd run recover-usage`，可隨時單獨離線搶救並同步雙重封存檔；`--status` 同步顯示永久封存對話總數。
+- 備份 `v1.3.0` 原檔至 `backups/v1.3.0/`；擴充 `test/quota-monitor.test.js` 至 11 項單元測試並全數通過。
+
+## `v1.3.0` — 2026-12-14
+### Changed
+- **已釘選配額池永遠置頂顯示**：調整 `src/quota-monitor-renderer.js` 中 `renderPanel()` 的卡片排序，將使用者已釘選（`📌 已釘選`）的配額池固定排於最上方第 1 張卡片；未釘選時則將目前顯示池置頂。
+- **省量建議嚴格鎖定 Antigravity 現行版本可用模型與支援強度**：
+  - 升級 `src/model-advisor.js`，接收來自現行 `GetUserStatus` 的即時可用模型與支援思考強度清單（`state.snapshot.models`），自動過濾無權限與已下架舊模型（例如 `v2.40.0` 已無 `Gemini 3.8 Flash`，改動態推薦現行可用的 `Gemini 4 Carbon (Low/Medium/High)`、`Gemini 4 Hydrogen (Low/Medium/High)`、`Gemini 4 Neon (Medium/High)` 與 `Claude Sonnet 5.5 (Medium/High)` 等），並保證推薦強度符合各模型實際支援檔位。
+  - 對過往曾使用已下架舊經濟模型的歷史對話，標示原本配置精省並提示現行版本對應替代模型；同步在建議分頁顯示現行可用模型列表。
+### Added
+- 順手於 `l10n/dicts_tw/page_v238_additions.json` 補齊模型選擇器底部 2 條繁中詞條（`Higher limits on AI Ultra`、`Upgrade to AI Ultra`）。
+- 備份 `v1.2.0` 原檔至 `backups/v1.2.0/`；更新 `test/quota-monitor.test.js` 驗證現行 `v2.40.0` 清單零下架模型推薦。
+
+## `v1.2.0` — 2026-12-13
+### Fixed
+- **修正 Antigravity `v2.40.0` 更新後右上角膠囊右側被遮擋／截斷問題**：
+  - 查明 `v2.40.0` 新增實心背景 `window-controls-reserve` 與 `right-cluster`（由 `ResizeObserver` 即時維護 `--right-cluster-width`），舊版在無 `toggle-aux-sidebar` 時落回 `appendChild` 至具 `overflow-hidden` 之 `@container/titlebar` 尾端導致右側遭蓋住切平。
+  - 重寫 `src/quota-monitor-renderer.js` 的 `findBestMountTarget()`：優先掛載於 `right-cluster` 內部（`toggle-aux-sidebar` 或 `window-controls-reserve` 左側，自動觸發宿主擴展 `--right-cluster-width` 讓出空間），次選 `[data-testid="pane-titlebar-toolbar"]` 內側安全區，保底 `fixed` 模式動態量測右上角最左佔位邊界＋`12px` 留白。
+  - 優化 `src/quota-parser.js` 與膠囊文字顯示：將 `Gemini Models` 精簡為 `Gemini`，並在 `detailed` 模式下消除 `91% 5h 91%` 重複百分比問題。
+### Added
+- **新增「💡 模型省量建議」功能（依過往用量建議改用模型與思考強度 Low / Medium / High / XHigh）**：
+  - 新增純本機零配額消耗模組 `src/model-advisor.js`（打包為 `dist/quota-monitor-advisor.js`），依每個對話的實際呼叫次數、平均單次輸出 Token、平均思考 Token、思考占比、單次上下文大小與任務類型，精準判斷可降級之對話（建議改用 `Gemini 3.8 Flash (High/Medium)` 或同模型降至 `Medium / High`），並保留真正高難度推理任務（標註「配置合理」不誤降），另對單次脈絡超過 `110K` 之超長對話提供 `/compact` 瘦身提醒。
+  - 於詳細用量統計視窗新增「💡 模型省量建議」第 3 分頁（含總節省潛力橫幅、個人化配額策略、高省量優先排序卡片與完整數據依據），並於「💬 每個對話明細」卡片內嵌精簡建議提示。
+- **補齊 `v2.40.0` 新增台灣繁中詞條**：於 `l10n/dicts_tw/page_v238_additions.json` 增補 34 條 `v2.40.0` 新介面詞條（涵蓋引導式模型選擇、電腦操作、備用重置次數庫、5 小時用量上限與語音聽寫提示等）。
+- 備份 `v1.1.0` 檔案至 `backups/v1.1.0/` 並備份 `v2.40.0` 官方原版 `app.asar`；擴充 `test/quota-monitor.test.js` 至 9 項測試並全數通過。
+
+## `v1.1.0` — 2026-12-07
+### Added
+- **詳細對話用量統計視窗（面板左上角「詳細資料」按鈕）**：
+  - 新增 `src/conversation-usage.js`（打包為 `dist/quota-monitor-usage.js`），於點擊面板左上角「詳細資料」按鈕時按需唯讀呼叫本機 `GetAllCascadeTrajectories` 與 `GetCascadeTrajectoryGeneratorMetadata (includeMessages: false)`，平時 0 背景掃描、0 模型配額消耗。
+  - 實作增量磁碟快取（`%LOCALAPPDATA%\AntigravityQuotaBar\conv-usage-cache-v1.json`），以對話 `stepCount + lastModifiedTime` 比對指紋，歷史未變動對話秒讀快取不重查。
+  - 升級 `src/quota-monitor-renderer.js`，於下拉面板左上角新增醒目「詳細資料」按鈕；點開後顯示置中毛玻璃統計視窗，含 4 張 KPI 卡片（總 Token、估算等效 USD/TWD 費用、對話與呼叫數、快取命中省量）、時間區間快選（今日／近 7 天／近 30 天／全部）、排序與搜尋、「每個對話明細（點擊可展開各模型耗量）」及「依模型統計」雙分頁。
+- **全面補齊 Antigravity `v2.38.0` 繁體中文化漏譯**：
+  - 離線掃描 `v2.38.0` 完整前端 bundle 與所有 Settings 註冊項目，新增 `l10n/dicts_tw/page_v238_additions.json`（236 條台灣繁體中文詞條）與 `l10n/rules/runtime_rules.json` 新增 20 條通過 `rules_schema.js` 安全驗證之動態規則。
+  - 完整涵蓋「環境（網路機密／環境變數／新增與刪除彈窗）」、「API 金鑰（Gemini API Key）」、「備用重置次數（Banked Resets）」、「網站存取權限與瀏覽器檔案下載」、「Chrome 設定檔與 Cookie 匯入」、「電腦操作應用程式權限」、「工作區信任與受限模式」、「隱藏姓名與電子郵件」、「節慶點綴效果」、「對話討論串」、「Git Worktree 分支」與「語音通話回饋」。
+- 備份 `v1.0.0` 受影響檔案至 `backups/v1.0.0/`，擴充 `test/quota-monitor.test.js` 至 7 項測試並通過完整 `v2.38.0` 隔離乾跑驗證。
+
+## `v1.0.0` — 2026-12-07
+### Added
+- 建立獨立專案 `AntigravityQuotaBar/`，支援 Antigravity `v2.38.0` 及後續 2.x 版本。
+- 新增 `src/asar-utils.js`：零外部相依 ASAR 解析、檔案新增／修改與 `SHA-256` 區塊完整性計算引擎。
+- 新增 `src/quota-parser.js`：純函式配額解析器，支援 `GetUserStatus` 與 `RetrieveUserQuotaSummary`、多視窗（`5h` / `7d`）、同模型多檔位折疊（`Low`/`High`/`XHigh`）、精準區分 `0% 已耗盡` 與 `無權限`、繁中重置時間倒數格式化與目前模型配對。
+- 新增 `src/quota-monitor-main.js`：Electron 主行程唯讀監控模組，直接讀取同行程 `authBootstrap` 進行 `127.0.0.1` 唯讀 RPC，內建 `15 秒` 快取、`3 秒` 手動冷卻與併發合併，保證 0 模型用量消耗。
+- 新增 `src/quota-monitor-renderer.js`：Shadow DOM 隔離的右上角工具列膠囊與下拉詳細面板，支援被動監聽＋低頻唯讀同步、自動偵測目前模型、釘選配額池、自動更新頻率切換（僅手動/3分/5分/15分）與深淺色主題自適應。
+- 整合 `l10n/` 台灣繁體中文化引擎與完整 6 大繁中字典，加入 `#agy-quota-bar-host` DOM 隔離。
+- 新增 `src/installer.js`、`點兩下修復中文化與用量監控.bat`、`點兩下還原官方英文原版.bat`、`src/create-shortcut.ps1` 與高畫質專屬圖示 `assets/agy-quota-repair.ico`，並建立桌面一鍵修復捷徑 `Antigravity 用量監控與中文化修復.lnk`。
+- 新增 `test/quota-monitor.test.js`（5 項核心單元測試）並完成 `v2.38.0` 隔離乾跑端對端驗證。
