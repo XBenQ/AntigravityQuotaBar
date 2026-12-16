@@ -2,7 +2,7 @@
 
 > 專為 **Windows 版 Google Antigravity** 打造的 **右上角零配額消耗模型用量監控 ＋ 完整台灣繁體中文化 ＋ 一鍵修復工具**
 
-![Version](https://img.shields.io/badge/version-v1.5.0-emerald)
+![Version](https://img.shields.io/badge/version-v1.6.0-emerald)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen)
 ![ZeroQuotaCost](https://img.shields.io/badge/AI%20Quota%20Cost-0%20Tokens-success)
@@ -49,12 +49,12 @@
 - **永遠浮於瀏覽器上層**：當右側開啟內建瀏覽器分頁時，自動透過宿主 `wcvZOrderController` 將瀏覽器圖層降回下層，面板與視窗絕不被遮擋。
 
 ### 2. 左上角「📊 詳細資料」統計與永久封存
-- **每個對話明細**：統計各對話的輸入／快取／輸出／思考 Token、呼叫次數、快取命中率與估算等效 API 費用（USD / TWD），點擊卡片可展開各模型與子代理（`browser`、`research` 等）耗量拆解。
+- **每個對話明細（含配額從幾%扣到幾%）**：統計各對話的輸入／快取／輸出／思考 Token、呼叫次數、快取命中率、估算等效 API 費用（USD / TWD），並**即時記錄每個對話讓 `5h` / `7d` 模型配額從幾%被扣到幾%**（例如 `Gemini 5h 98% → 91% (-7%) · 7d 94% → 92% (-2%)`），點擊卡片可展開各模型、子代理與配額扣減分段明細。
 - **歷史永久保存不遺失**：直接唯讀解碼本機 `~/.gemini/antigravity/conversations/*.db`（Protobuf）並以**嚴格單調合併（Monotonic Merge）**雙寫封存於 `%LOCALAPPDATA%\AntigravityQuotaBar\` 與 `data/`，突破 50 筆視窗限制，更新工具或 Antigravity 絕不清空紀錄。
 
 ### 3. 💡 模型省量建議 ＋ 送出前省量檢查
 - **過往用量省量分析**：動態讀取您目前 Antigravity 版本實際可用的模型與支援思考強度（`Low / Medium / High / XHigh`），精準建議哪些高頻迭代或輕量對話可改用較省額度的模型／檔位，絕不推薦已下架模型。
-- **送出前省量檢查（預設開啟，可隨時關閉）**：送出訊息前於本機即時判斷（例如簡短確認卻開啟 `XHigh`），若太浪費會先彈窗建議「改用建議模型送出／照原模型送出／取消」，把高階額度留給真正困難的任務。
+- **送出前省量檢查（預設開啟，可隨時關閉）**：於輸入框送出前（Capture 階段）即時判斷提示詞與目前模型／思考強度（例如簡短確認卻開啟 `XHigh`），若太浪費會先彈窗建議並提供一鍵**自動切換宿主模型選單後送出**，把高階額度留給真正困難的任務。
 
 ### 4. 完整台灣繁體中文化 ＋ 桌面一鍵修復
 - 涵蓋主介面、設定頁（網路機密／環境變數／權限／討論串／Git Worktree）、原生頂部選單、系統匣、更新彈窗與遠端 SSH/WSL 提示，並隔離 `#agy-quota-bar-host` 避免 DOM 衝突。
@@ -148,6 +148,7 @@ AntigravityQuotaBar/
 │   ├── quota-parser.js            # 多視窗配額解析器（5h / 7d / 檔位折疊 / 已耗盡判定）
 │   ├── model-advisor.js           # 動態模型省量建議與送出前省量檢查引擎
 │   ├── usage-recovery.js          # SQLite / Protobuf 離線歷史搶救與單調合併模組
+│   ├── quota-ledger.js            # 各對話模型配額 % 扣除軌跡帳本與雙重永久封存
 │   ├── conversation-usage.js      # 按需唯讀對話明細統計與永久快取層
 │   ├── quota-monitor-main.js      # Electron 主行程 IPC 與 wcvZOrderController 置頂掛鉤
 │   ├── quota-monitor-renderer.js  # Shadow DOM 右上角膠囊、詳細視窗與送出攔截 UI
@@ -167,7 +168,8 @@ AntigravityQuotaBar/
 
 ## 📅 更新歷史摘要（詳細內容請見 [CHANGELOG.md](./CHANGELOG.md)）
 
-- **`v1.5.0`**（2026-12-16）：新增「送出前省量檢查」（攔截輕量提示使用高階模型並提供一鍵切換建議模型送出）；補齊朋友分享包一鍵打包、`點兩下建立桌面捷徑.bat` 與 `AI_INSTALL_GUIDE.md`。
+- **`v1.6.0`**（2026-12-16）：詳細資料新增每個對話「模型配額從幾%被扣到幾%」即時追蹤與雙重永久封存（`src/quota-ledger.js`，支援連續合併與跨重置分段）；全面改寫「送出前省量檢查」為 Capture 階段 DOM 攔截＋自動切換宿主原生模型選單後送出（完整相容二進位 Protobuf 與 Antigravity `v2.41.1`）。
+- **`v1.5.0`**（2026-12-16）：新增「送出前省量檢查」；補齊朋友分享包一鍵打包、`點兩下建立桌面捷徑.bat` 與 `AI_INSTALL_GUIDE.md`。
 - **`v1.4.1`**（2026-12-14）：將背景子代理用量精準歸併回原對話名稱（消除編號對話、總 Token 100% 守恆）；掛鉤 `wcvZOrderController` 讓小工具面板與詳細視窗永遠浮於右側瀏覽器最上層。
 - **`v1.4.0`**（2026-12-14）：新增 SQLite / Protobuf 離線搶救與雙重永久封存機制，徹底解決更新後詳細紀錄消失問題；自動同步頻率調整為 `1 / 5 / 10 分`。
 - **`v1.3.0`**（2026-12-14）：已釘選配額池永遠置頂顯示；省量建議引擎動態鎖定現行版本可用模型與支援強度，絕不推薦已下架模型。

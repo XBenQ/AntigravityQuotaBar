@@ -20,7 +20,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const TOOL_VERSION = '1.5.0';
+const TOOL_VERSION = '1.6.0';
 const CACHE_TTL_MS = 15000;
 const MANUAL_COOLDOWN_MS = 3000;
 const RPC_TIMEOUT_MS = 10000;
@@ -119,6 +119,101 @@ function resolveWindowForWebContents(wc, electronMod = null) {
 let cachedSnapshot = null;
 let lastFetchAtMs = 0;
 let inFlightPromise = null;
+let activeTurnHint = { cascadeId: '', modelLabel: '', updatedAtMs: 0 };
+
+function getQuotaLedger() {
+  try {
+    return require('./quota-monitor-ledger');
+  } catch {
+    return require('./quota-ledger');
+  }
+}
+
+function recordTurnActivity(info = {}) {
+  const cid = String(info?.cascadeId || '').trim();
+  const modelLabel = String(info?.modelLabel || '').trim();
+  const nowMs = Number.isFinite(Number(info?.nowMs)) ? Number(info.nowMs) : Date.now();
+  if (cid) {
+    activeTurnHint = {
+      cascadeId: cid,
+      modelLabel: modelLabel || activeTurnHint.modelLabel || '',
+      updatedAtMs: nowMs
+    };
+  } else if (modelLabel) {
+    activeTurnHint.modelLabel = modelLabel;
+    activeTurnHint.updatedAtMs = nowMs;
+  }
+  return { ok: true, activeTurnHint };
+}
+
+/**
+ * 若渲染層未提供目前對話 ID，唯讀查詢 conversation_summaries.db 找出最近剛變動的主對話
+ */
+function findRecentlyModifiedRootCascadeId(sinceMs, antigravityDataDir) {
+  if (!antigravityDataDir) return '';
+  const dbPath = path.join(antigravityDataDir, 'conversation_summaries.db');
+  if (!fs.existsSync(dbPath)) return '';
+  let db = null;
+  try {
+    const sqlite = require('node:sqlite');
+    if (!sqlite || typeof sqlite.DatabaseSync !== 'function') return '';
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    const rows = db.prepare(
+      'SELECT conversation_id, parent_conversation_id, last_modified_time FROM conversation_summaries ORDER BY last_modified_time DESC LIMIT 12'
+    ).all();
+    db.close();
+    db = null;
+    const cutoff = Math.max(0, Number(sinceMs || 0) - 20000);
+    for (const r of rows) {
+      const s = String(r.last_modified_time || '').trim();
+      const norm = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)
+        ? s.replace(/\s+/, 'T').replace(/(\.\d{3})\d+/, '$1')
+        : s;
+      const ms = Date.parse(norm);
+      if (Number.isFinite(ms) && ms >= cutoff) {
+        const parent = String(r.parent_conversation_id || '').trim();
+        return parent || String(r.conversation_id || '').trim();
+      }
+    }
+  } catch { } finally {
+    try { if (db) db.close(); } catch { }
+  }
+  return '';
+}
+
+function recordQuotaLedgerFromSnapshot(snapshot, options = {}) {
+  if (!snapshot || !snapshot.ok) return null;
+  try {
+    const ledgerMod = getQuotaLedger();
+    const stateDir = options.stateDir !== undefined ? options.stateDir : getStateDir();
+    if (!stateDir) return null;
+    const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : (snapshot.fetchedAtMs || Date.now());
+    const ledger = ledgerMod.loadResilientLedger(stateDir, options.projectLedgerArchivePath || null);
+
+    // 決定歸屬對話：優先採用最近 20 分鐘內的渲染層活躍對話提示，否則唯讀查剛變動的主對話
+    let targetCascadeId = String(options.cascadeId || '').trim();
+    if (!targetCascadeId && activeTurnHint.cascadeId && (nowMs - activeTurnHint.updatedAtMs) <= 20 * 60 * 1000) {
+      targetCascadeId = activeTurnHint.cascadeId;
+    }
+    if (!targetCascadeId && ledger.lastSnapshot?.ts) {
+      const agyDir = options.antigravityDataDir !== undefined
+        ? options.antigravityDataDir
+        : path.join(os.homedir(), '.gemini', 'antigravity');
+      targetCascadeId = findRecentlyModifiedRootCascadeId(ledger.lastSnapshot.ts, agyDir);
+    }
+
+    const res = ledgerMod.recordSnapshotTransition(ledger, snapshot, {
+      cascadeId: targetCascadeId,
+      nowMs
+    });
+    if (res.changed) {
+      ledgerMod.saveResilientLedger(stateDir, ledger, options.projectLedgerArchivePath || null);
+    }
+    return res;
+  } catch {
+    return null;
+  }
+}
 
 function getStateDir() {
   if (process.env.AGY_QUOTA_BAR_STATE_DIR && process.env.AGY_QUOTA_BAR_STATE_DIR.trim()) {
@@ -425,6 +520,15 @@ async function fetchQuotaSnapshot(options = {}) {
     if (result.ok) {
       cachedSnapshot = result;
       lastFetchAtMs = result.fetchedAtMs;
+      // 實機模式或測試明確指定 stateDir 時，零耗費記錄各對話配額 % 扣除軌跡
+      if (!rpcCaller || options.stateDir) {
+        recordQuotaLedgerFromSnapshot(result, {
+          stateDir: options.stateDir !== undefined ? options.stateDir : getStateDir(),
+          antigravityDataDir: options.antigravityDataDir,
+          cascadeId: options.cascadeId,
+          nowMs: result.fetchedAtMs
+        });
+      }
     }
     return result;
   };
@@ -440,6 +544,7 @@ function resetCacheForTest() {
   cachedSnapshot = null;
   lastFetchAtMs = 0;
   inFlightPromise = null;
+  activeTurnHint = { cascadeId: '', modelLabel: '', updatedAtMs: 0 };
 }
 
 function getRendererBundleCode() {
@@ -533,6 +638,14 @@ function ensureIpcRegistered() {
       return { ok: false, active: false, error: err?.message || '更新覆蓋層順序失敗' };
     }
   });
+
+  ipcMain.handle('agy-quota-bar:notify-turn-activity', async (_event, info) => {
+    try {
+      return recordTurnActivity(info || {});
+    } catch {
+      return { ok: false };
+    }
+  });
 }
 
 function injectIntoWebContents(wc) {
@@ -609,6 +722,8 @@ module.exports = {
   fetchQuotaSnapshot,
   fetchConversationUsage,
   resetCacheForTest,
+  recordTurnActivity,
+  recordQuotaLedgerFromSnapshot,
   ensureWcvOverlayHook,
   setQuotaOverlayOpen,
   ensureIpcRegistered,

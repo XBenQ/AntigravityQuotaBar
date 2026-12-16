@@ -10,6 +10,7 @@ const vm = require('vm');
 const parser = require('../src/quota-parser');
 const advisor = require('../src/model-advisor');
 const usageRecovery = require('../src/usage-recovery');
+const quotaLedger = require('../src/quota-ledger');
 const usage = require('../src/conversation-usage');
 const monitorMain = require('../src/quota-monitor-main');
 const installer = require('../src/installer');
@@ -822,4 +823,69 @@ test('quota-monitor-main wcvZOrderController 覆蓋層掛鉤在面板開啟時�
   // 若宿主自身有其他 modal 開啟 (hostPortalOpen = true)，關閉本小工具絕不破壞宿主狀態
   hostPortalOpen = true;
   assert.equal(mockController.isElevationBlocked({ parentWindow: mockWin }), true);
+});
+
+test('quota-ledger 精準追蹤各對話從幾%扣到幾%、串接連續扣減、穿插對話不誤算且跨重置不扣負數', () => {
+  const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-ledger-'));
+  const tmpArch = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-ledger-arch-'));
+  const archPath = path.join(tmpArch, 'quota-ledger-archive.json');
+  const reset1 = FIXED_NOW + 3 * 3600000;
+  const reset2 = FIXED_NOW + 9 * 3600000;
+  const reset7d = FIXED_NOW + 120 * 3600000;
+
+  const mkSnap = (h5Frac, d7Frac, h5Reset = reset1) => ({
+    ok: true,
+    pools: [
+      {
+        poolKey: 'pool_gemini_main',
+        title: 'Gemini Models',
+        buckets: [
+          { windowKey: '5h', remainingFraction: h5Frac, resetAtMs: h5Reset },
+          { windowKey: 'weekly', remainingFraction: d7Frac, resetAtMs: reset7d }
+        ]
+      }
+    ]
+  });
+
+  try {
+    const ledger = quotaLedger.createEmptyLedger();
+
+    // 基準快照：5h 98%, 7d 94%
+    quotaLedger.recordSnapshotTransition(ledger, mkSnap(0.98, 0.94), { cascadeId: 'conv-A', nowMs: FIXED_NOW });
+    // conv-A 第一回合：98% -> 95%, 7d 94% -> 93%
+    quotaLedger.recordSnapshotTransition(ledger, mkSnap(0.95, 0.93), { cascadeId: 'conv-A', nowMs: FIXED_NOW + 60000 });
+    // conv-A 第二回合（連續銜接）：95% -> 91%, 7d 不變 -> 應合併為單段 98% -> 91% (-7%)
+    quotaLedger.recordSnapshotTransition(ledger, mkSnap(0.91, 0.93), { cascadeId: 'conv-A', nowMs: FIXED_NOW + 120000 });
+    // 穿插 conv-B：91% -> 86%, 7d 93% -> 92%
+    quotaLedger.recordSnapshotTransition(ledger, mkSnap(0.86, 0.92), { cascadeId: 'conv-B', nowMs: FIXED_NOW + 180000 });
+    // 回到 conv-A：86% -> 83% -> 應另開第 2 段，不誤算 conv-B 的 -5%
+    quotaLedger.recordSnapshotTransition(ledger, mkSnap(0.83, 0.92), { cascadeId: 'conv-A', nowMs: FIXED_NOW + 240000 });
+    // 5h 配額重置回 100% -> 不可記為負扣減
+    const resetRes = quotaLedger.recordSnapshotTransition(ledger, mkSnap(1.0, 0.92, reset2), { cascadeId: 'conv-A', nowMs: FIXED_NOW + 5 * 3600000 });
+    assert.equal(resetRes.recordedDrops.length, 0);
+
+    const sumA = quotaLedger.summarizeConversationQuota(ledger.conversations['conv-A']);
+    assert.ok(sumA && sumA.hasData);
+    assert.equal(sumA.pools[0].h5.segmentCount, 2);
+    assert.equal(sumA.pools[0].h5.totalDeductedPct, 10, 'conv-A 僅應累計 7% + 3% = 10%，絕不混入 conv-B');
+    assert.equal(sumA.pools[0].d7.fromPct, 94);
+    assert.equal(sumA.pools[0].d7.toPct, 93);
+
+    const sumB = quotaLedger.summarizeConversationQuota(ledger.conversations['conv-B']);
+    assert.equal(sumB.pools[0].h5.fromPct, 91);
+    assert.equal(sumB.pools[0].h5.toPct, 86);
+    assert.equal(sumB.pools[0].h5.totalDeductedPct, 5);
+    assert.ok(sumB.compactSummary.includes('91% → 86% (-5%)'));
+
+    // 雙重封存與主檔誤刪還原測試
+    quotaLedger.saveResilientLedger(tmpState, ledger, archPath);
+    assert.ok(fs.existsSync(archPath));
+    fs.rmSync(path.join(tmpState, quotaLedger.LEDGER_FILE_NAME), { force: true });
+    const restored = quotaLedger.loadResilientLedger(tmpState, archPath);
+    const attached = quotaLedger.attachQuotaUsageToConversations([{ cascadeId: 'conv-B' }], restored);
+    assert.equal(attached[0].quotaUsage.pools[0].h5.totalDeductedPct, 5);
+  } finally {
+    fs.rmSync(tmpState, { recursive: true, force: true });
+    fs.rmSync(tmpArch, { recursive: true, force: true });
+  }
 });

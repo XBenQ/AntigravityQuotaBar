@@ -1,5 +1,18 @@
 # Changelog
 
+## `v1.6.0` — 2026-12-16
+### Added
+- **詳細資料顯示每個對話「模型配額從幾%被扣到幾%」**：
+  - 新增零外部相依、零模型額度消耗之配額追蹤帳本模組 `src/quota-ledger.js`（打包為 `dist/quota-monitor-ledger.js`），於每次唯讀查詢配額快照時自動比對各配額池 `5h` / `7d` 剩餘百分比，精準記錄 `{ fromPct → toPct, deltaPct }` 並歸屬至對應對話（支援渲染層活躍對話提示與 `conversation_summaries.db` 唯讀回退歸屬）。
+  - 智慧分段串接：同對話連續扣減自動串接為單一段（如 `98% → 91% (-7%)`）；穿插其他對話或跨配額重置（回彈至 `100%`）時自動開新分段，絕不誤計他對話消耗或將重置記為負數。
+  - 雙重永久封存於 `%LOCALAPPDATA%\AntigravityQuotaBar\quota-ledger-v1.json`（含 `.bak.json`）與 `data/quota-ledger-archive.json`，且每次更新修復時自動同步保護；於詳細資料卡片新增「📉 模型配額變化」列與展開分段明細（歷史舊對話無原生百分比快照則誠實標註）。
+### Fixed
+- **徹底修復「送出前省量檢查」於實機未觸發的問題**：
+  - 查明根因：Antigravity 的 `SendUserCascadeMessage` 與 `GetUserStatus` 在前端採二進位 `Protobuf`（`Uint8Array`）傳輸而非純 JSON 字串，且舊版 `detectActiveModelFromDom()` 未解析思考強度（`Extra High / High / Medium / Low`）。
+  - 全面升級 `src/quota-monitor-renderer.js` 改採 **Capture 階段 DOM 送出攔截**（攔截聊天輸入框 `Enter` 與 `button[data-testid="send-button"]`，自動放行 IME 選字、`/` 斜線指令與自動補全選單），精準解析 `[data-testid="model-selector-trigger"]` 的完整「模型＋思考強度」。
+  - 點擊「✅ 改用建議模型並送出」時，透過 `switchHostModelViaDom()` 自動操作宿主原生模型選單切換至建議模型與強度後立即送出（已通過實機無頭瀏覽器 E2E 驗證）。
+- 備份 `v1.5.0` 原檔至 `backups/v1.5.0/`；擴充 `test/quota-monitor.test.js` 至 16 項單元測試並通過 `v2.41.1` 隔離乾跑驗證。
+
 ## `v1.5.0` — 2026-12-14
 ### Added
 - **新增「送出前省量檢查」**：對話訊息送出前先判斷目前模型／思考強度與用量是否太浪費，太浪費時彈出建議視窗，使用者選擇後才送出。

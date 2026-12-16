@@ -26,7 +26,16 @@ function getRecoveryModule() {
   }
 }
 
+function getQuotaLedgerModule() {
+  try {
+    return require('./quota-monitor-ledger');
+  } catch {
+    return require('./quota-ledger');
+  }
+}
+
 const recovery = getRecoveryModule();
+const quotaLedger = getQuotaLedgerModule();
 
 const CACHE_FILE_NAME = recovery.CACHE_FILE_NAME || 'conv-usage-cache-v1.json';
 const CACHE_SCHEMA_VERSION = recovery.CACHE_SCHEMA_VERSION || 1;
@@ -388,7 +397,13 @@ async function collectConversationUsageReport(options = {}) {
     .filter(d => d && typeof d === 'object' && d.cascadeId);
 
   const rolled = recovery.rollupSubagentsIntoParents(rawResults);
-  const results = rolled.conversations;
+  let results = rolled.conversations;
+
+  // 5. 附加各對話已記錄的模型配額百分比變化（從幾%被扣到幾%）
+  try {
+    const ledger = quotaLedger.loadResilientLedger(stateDir, options.projectLedgerArchivePath || null);
+    results = quotaLedger.attachQuotaUsageToConversations(results, ledger);
+  } catch { }
 
   const archivedOnlyCount = results.filter(c => !rpcIds.has(c.cascadeId)).length;
 

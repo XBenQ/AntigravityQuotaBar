@@ -34,7 +34,7 @@
       preSendAdvice: true
     },
     meta: {
-      toolVersion: '1.5.0',
+      toolVersion: '1.6.0',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -51,6 +51,8 @@
     gateOpen: false,
     gateResolve: null,
     gateKeepUntil: {},
+    bypassGateUntil: 0,
+    lastNotifiedCascadeId: '',
     overlayActive: false,
     detailLoading: false,
     detailError: null,
@@ -67,7 +69,8 @@
     mountMode: 'fixed',
     autoTimer: null,
     mountTimer: null,
-    turnSyncTimer: null
+    turnSyncTimer: null,
+    turnFollowupTimer: null
   };
 
   // ============================================================================
@@ -90,7 +93,13 @@
       const isQuotaSummary = /\/LanguageServerService\/RetrieveUserQuotaSummary(?:$|\?)/i.test(url);
       const isSendTurn = /\/LanguageServerService\/(?:SendUserCascadeMessage|StartCascade)(?:$|\?)/i.test(url);
 
-      if (isSendTurn && state.prefs.preSendAdvice !== false && advisor && typeof advisor.analyzePreSendRecommendation === 'function') {
+      if (
+        isSendTurn &&
+        Date.now() > state.bypassGateUntil &&
+        state.prefs.preSendAdvice !== false &&
+        advisor &&
+        typeof advisor.analyzePreSendRecommendation === 'function'
+      ) {
         return gatedSend(args, origFetch);
       }
 
@@ -222,11 +231,397 @@
   function schedulePostTurnReadOnlySync() {
     if (!state.prefs.syncAfterTurn) return;
     if (state.turnSyncTimer) clearTimeout(state.turnSyncTimer);
+    if (state.turnFollowupTimer) clearTimeout(state.turnFollowupTimer);
+    // 第一次在送出後 6 秒檢查（短回覆很快結束），第二次監測回應完成後再補抓一次精準的從幾%扣到幾%
     state.turnSyncTimer = setTimeout(() => {
       state.turnSyncTimer = null;
       if (document.hidden) return;
       refreshSnapshot({ force: false, trigger: 'post_turn' });
-    }, 5000);
+    }, 6000);
+    let checks = 0;
+    const pollUntilIdle = () => {
+      checks += 1;
+      const stopBtn = document.querySelector('.surface-composer button[data-testid="stop-button"], button[data-testid="stop-button"]');
+      if (stopBtn && checks < 20) {
+        state.turnFollowupTimer = setTimeout(pollUntilIdle, 5000);
+        return;
+      }
+      state.turnFollowupTimer = setTimeout(() => {
+        state.turnFollowupTimer = null;
+        if (document.hidden) return;
+        refreshSnapshot({ force: false, trigger: 'post_turn_idle' });
+      }, 3000);
+    };
+    state.turnFollowupTimer = setTimeout(pollUntilIdle, 18000);
+  }
+
+  function extractCurrentCascadeIdFromLocation() {
+    try {
+      const full = `${window.location.pathname || ''} ${window.location.search || ''} ${window.location.hash || ''}`;
+      const m = full.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+      return m ? m[0].toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function notifyMainTurnActivity(eventKind = 'active', composerEl = null) {
+    try {
+      const api = window.agyQuotaMonitor;
+      if (!api || typeof api.notifyTurnActivity !== 'function') return;
+      const cascadeId = extractCurrentCascadeIdFromLocation();
+      const modelLabel = detectActiveModelSpecFromDom(composerEl) || state.activeModelHint || '';
+      if (eventKind === 'active' && (!cascadeId || cascadeId === state.lastNotifiedCascadeId)) return;
+      if (cascadeId) state.lastNotifiedCascadeId = cascadeId;
+      Promise.resolve(api.notifyTurnActivity({ cascadeId, modelLabel, event: eventKind })).catch(() => { });
+    } catch { }
+  }
+
+  // ============================================================================
+  // 1c. 送出前省量檢查（Capture 階段 DOM 攔截 ＋ 宿主原生模型選單切換，完全相容 Protobuf）
+  // ============================================================================
+  function findComposerContainer(targetEl) {
+    if (targetEl && typeof targetEl.closest === 'function') {
+      const c = targetEl.closest('.surface-composer, [data-testid="composer"], form');
+      if (c) return c;
+    }
+    return document.querySelector('.surface-composer') || document.querySelector('[data-testid="composer"]') || null;
+  }
+
+  function readComposerPromptText(composerEl, fallbackTarget = null) {
+    const scope = composerEl || document;
+    const editor =
+      scope.querySelector?.('[data-lexical-editor="true"][contenteditable="true"]') ||
+      scope.querySelector?.('[contenteditable="true"]') ||
+      scope.querySelector?.('textarea') ||
+      (fallbackTarget && (fallbackTarget.isContentEditable || fallbackTarget.tagName === 'TEXTAREA') ? fallbackTarget : null);
+    if (!editor) return '';
+    if (editor.tagName === 'TEXTAREA' || editor.tagName === 'INPUT') {
+      return String(editor.value || '').trim();
+    }
+    return String(editor.innerText || editor.textContent || '').replace(/\u200B/g, '').trim();
+  }
+
+  function hasOpenAutocompletePopup() {
+    try {
+      const popups = document.querySelectorAll('[role="listbox"], [role="menu"], [data-testid*="autocomplete" i], [data-testid*="typeahead" i]');
+      for (const el of popups) {
+        if (el.closest(`#${HOST_ID}, #${POPOVER_ID}`)) continue;
+        const r = el.getBoundingClientRect?.();
+        if (r && r.width > 0 && r.height > 0) return true;
+      }
+    } catch { }
+    return false;
+  }
+
+  function extractEffortFromText(text) {
+    const s = String(text || '');
+    if (/\bextra\s*high\b|\bxhigh\b|\bx\s*high\b/i.test(s)) return 'XHigh';
+    if (/\bhigh\b|\bthinking\b/i.test(s)) return 'High';
+    if (/\bmedium\b/i.test(s)) return 'Medium';
+    if (/\blow\b|\bfast\b|\bminimal\b/i.test(s)) return 'Low';
+    return '';
+  }
+
+  function findModelTriggerEl(composerEl = null) {
+    const inComp = composerEl?.querySelector?.('[data-testid="model-selector-trigger"]');
+    if (inComp) return inComp;
+    const all = Array.from(document.querySelectorAll('[data-testid="model-selector-trigger"]'));
+    for (const el of all) {
+      if (el.closest(`#${HOST_ID}, #${POPOVER_ID}`)) continue;
+      const r = el.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+
+  function detectActiveModelSpecFromDom(composerEl = null) {
+    try {
+      const trigger = findModelTriggerEl(composerEl);
+      const known = Array.isArray(state.snapshot?.models)
+        ? state.snapshot.models.slice().sort((a, b) => b.productLabel.length - a.productLabel.length)
+        : [];
+
+      const parseTrigger = (el) => {
+        if (!el) return '';
+        const effortNode = el.querySelector?.('[data-testid="model-selector-effort-option"], [data-effort]');
+        const explicitEffort = extractEffortFromText(
+          effortNode?.getAttribute?.('data-effort') || effortNode?.textContent || ''
+        );
+        const aria = String(el.getAttribute?.('aria-label') || '');
+        const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+        const combined = `${text} ${aria}`.trim();
+        if (!combined) return '';
+
+        const effort = explicitEffort || extractEffortFromText(combined);
+        const normComb = parser.normalizeLookup(combined);
+
+        for (const m of known) {
+          const normProd = parser.normalizeLookup(m.productLabel);
+          if (normProd && normComb.includes(normProd)) {
+            return effort ? `${m.productLabel} (${effort})` : m.productLabel;
+          }
+        }
+        // 若尚未載入 snapshot，仍從文字解析常見系列名
+        const fallbackMatch = combined.match(/(Gemini\s*4\s*(?:Neon|Carbon|Hydrogen|Argon)|Claude\s*(?:Opus|Sonnet|Haiku)\s*[\d.]+|Orchestrator)/i);
+        if (fallbackMatch) {
+          const base = fallbackMatch[1].replace(/\s+/g, ' ').trim();
+          return effort ? `${base} (${effort})` : base;
+        }
+        return '';
+      };
+
+      const fromTrigger = parseTrigger(trigger);
+      if (fromTrigger) return fromTrigger;
+
+      // 退回原本通用模型選擇器掃描
+      const base = detectActiveModelFromDom();
+      return base || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function waitMs(ms) {
+    return new Promise(r => setTimeout(r, ms));
+  }
+
+  function effortMatchesElementText(elText, targetEffort) {
+    const t = String(elText || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const eff = String(targetEffort || '').trim().toLowerCase();
+    if (!t || !eff) return false;
+    if (eff === 'xhigh' || eff === 'extra high') return /\bextra\s*high\b|\bxhigh\b/i.test(t);
+    if (eff === 'high') return /\bhigh\b/i.test(t) && !/\bextra\s*high\b|\bxhigh\b/i.test(t);
+    if (eff === 'medium') return /\bmedium\b/i.test(t);
+    if (eff === 'low') return /\blow\b/i.test(t);
+    return t.includes(eff);
+  }
+
+  function findVisibleMenuElements(selectors) {
+    const out = [];
+    for (const el of document.querySelectorAll(selectors)) {
+      if (el.closest(`#${HOST_ID}, #${POPOVER_ID}`)) continue;
+      const r = el.getBoundingClientRect?.();
+      if (r && r.width > 0 && r.height > 0) out.push(el);
+    }
+    return out;
+  }
+
+  /**
+   * 透過宿主原生模型選單切換至指定模型與思考強度（完全相容二進位 Protobuf 傳輸）
+   */
+  async function switchHostModelViaDom(composerEl, targetBaseModel, targetEffort) {
+    const trigger = findModelTriggerEl(composerEl);
+    if (!trigger) return false;
+
+    const normTargetBase = parser.normalizeLookup(targetBaseModel);
+    const wantOrchestrator = /orchestrator/i.test(targetBaseModel);
+
+    try {
+      trigger.click();
+      let modelItem = null;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await waitMs(50);
+        const items = findVisibleMenuElements('[data-testid="model-selector-item"], [role="menuitem"], [role="option"]');
+        for (const el of items) {
+          const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          const norm = parser.normalizeLookup(txt);
+          if (!norm || !norm.includes(normTargetBase)) continue;
+          if (!wantOrchestrator && norm.includes('orchestrator')) continue;
+          modelItem = el;
+          break;
+        }
+        if (modelItem) break;
+      }
+
+      if (!modelItem) {
+        // 找不到選項時關閉選單
+        try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch { }
+        return false;
+      }
+
+      // 先懸停展開右側思考強度子選單（Antigravity v2.40.0 模型選單設計）
+      try {
+        modelItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+        modelItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+        modelItem.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        modelItem.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      } catch { }
+
+      let effortClicked = false;
+      if (targetEffort && targetEffort !== 'Standard') {
+        const findAndClickEffort = async (maxLoops) => {
+          for (let i = 0; i < maxLoops; i++) {
+            await waitMs(50);
+            const effNodes = findVisibleMenuElements(
+              '[data-testid="model-selector-effort-option"], [data-effort], [role="menuitem"], [role="option"]'
+            );
+            for (const node of effNodes) {
+              if (node === modelItem || node.contains(modelItem)) continue;
+              const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').trim();
+              // 子選單的強度項目文字通常精簡（如 "Medium"、"Low"、"High"、"Extra High"）
+              if (txt.length <= 36 && effortMatchesElementText(txt, targetEffort)) {
+                node.click();
+                return true;
+              }
+            }
+          }
+          return false;
+        };
+
+        effortClicked = await findAndClickEffort(5);
+        if (!effortClicked) {
+          // 若懸停未展開子選單，改以點擊模型項目本身（部分版本點選即切換或展開強度）
+          modelItem.click();
+          effortClicked = await findAndClickEffort(5);
+        }
+      } else {
+        modelItem.click();
+        effortClicked = true;
+      }
+
+      await waitMs(140);
+      const afterSpec = detectActiveModelSpecFromDom(composerEl);
+      const afterNorm = parser.normalizeLookup(afterSpec);
+      const baseOk = afterNorm.includes(normTargetBase);
+      const effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
+      return Boolean(baseOk && (effOk || effortClicked));
+    } catch {
+      return false;
+    }
+  }
+
+  function triggerComposerSend(composerEl, sendBtnFallback = null) {
+    state.bypassGateUntil = Date.now() + 2000;
+    notifyMainTurnActivity('turn_start', composerEl);
+    schedulePostTurnReadOnlySync();
+
+    const btn =
+      composerEl?.querySelector?.('button[data-testid="send-button"]') ||
+      sendBtnFallback ||
+      document.querySelector('.surface-composer button[data-testid="send-button"]');
+    if (btn && !btn.disabled) {
+      btn.click();
+      return true;
+    }
+    const editor =
+      composerEl?.querySelector?.('[data-lexical-editor="true"][contenteditable="true"]') ||
+      composerEl?.querySelector?.('[contenteditable="true"], textarea');
+    if (editor) {
+      editor.focus?.();
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      return true;
+    }
+    return false;
+  }
+
+  async function runDomPreSendCheck(ev, composerEl, sendBtnFallback = null) {
+    if (Date.now() <= state.bypassGateUntil) return;
+    if (state.gateOpen) return;
+    const promptText = readComposerPromptText(composerEl, ev.target);
+    if (!promptText) return;
+
+    // 無論是否觸發省量檢查，先通知主行程活躍對話並排程送出後配額同步（確保精準記錄從幾%扣到幾%）
+    if (state.prefs.preSendAdvice === false || !advisor || typeof advisor.analyzePreSendRecommendation !== 'function') {
+      notifyMainTurnActivity('turn_start', composerEl);
+      schedulePostTurnReadOnlySync();
+      return;
+    }
+    // 斜線指令（如 /compact、/plan、/goal）直接放行不打擾
+    if (/^\s*\//.test(promptText)) {
+      notifyMainTurnActivity('turn_start', composerEl);
+      schedulePostTurnReadOnlySync();
+      return;
+    }
+
+    const currentLabel = detectActiveModelSpecFromDom(composerEl);
+    const liveModels = Array.isArray(state.snapshot?.models) ? state.snapshot.models : [];
+    if (!currentLabel || liveModels.length === 0) {
+      notifyMainTurnActivity('turn_start', composerEl);
+      schedulePostTurnReadOnlySync();
+      return;
+    }
+
+    const cascadeId = extractCurrentCascadeIdFromLocation();
+    const keepKey = `${cascadeId}|${currentLabel}`;
+    if (Date.now() <= (state.gateKeepUntil[keepKey] || 0)) {
+      notifyMainTurnActivity('turn_start', composerEl);
+      schedulePostTurnReadOnlySync();
+      return;
+    }
+
+    const spec = advisor.parseModelSpec(currentLabel);
+    const modelEntry = liveModels.find(m => parser.normalizeLookup(m.productLabel) === parser.normalizeLookup(spec.baseModel));
+    const conv = (state.detailReport?.conversations || []).find(c => c.cascadeId === cascadeId) || null;
+    const advice = advisor.analyzePreSendRecommendation({
+      promptText,
+      currentLabel,
+      liveModels,
+      remainingFraction: typeof modelEntry?.remainingFraction === 'number' ? modelEntry.remainingFraction : null,
+      conversationStats: conv
+    });
+
+    if (!advice || !advice.shouldPrompt) {
+      notifyMainTurnActivity('turn_start', composerEl);
+      schedulePostTurnReadOnlySync();
+      return;
+    }
+
+    // 攔截原生送出事件，待使用者選擇後才決定是否切換並送出
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+
+    const hasTrigger = Boolean(findModelTriggerEl(composerEl));
+    const choice = await showSendGate(advice, hasTrigger, advice.recommendedLabel, 'dom');
+
+    if (choice === 'cancel') {
+      return;
+    }
+    if (choice === 'switch' && hasTrigger) {
+      const switched = await switchHostModelViaDom(composerEl, advice.recommendedBaseModel, advice.recommendedEffort);
+      if (switched) {
+        triggerComposerSend(composerEl, sendBtnFallback);
+      } else {
+        // 若宿主新版選單結構改變導致自動點擊未成功，幫使用者展開模型選單並保留文字不送出浪費額度
+        const trig = findModelTriggerEl(composerEl);
+        if (trig) trig.click();
+      }
+      return;
+    }
+    // choice === 'keep'（或 disable）
+    if (choice === 'keep') {
+      state.gateKeepUntil[keepKey] = Date.now() + 30 * 60 * 1000;
+    }
+    triggerComposerSend(composerEl, sendBtnFallback);
+  }
+
+  function installComposerPreSendGate() {
+    if (window.__AGY_QUOTA_BAR_DOM_GATE_HOOKED__) return;
+    window.__AGY_QUOTA_BAR_DOM_GATE_HOOKED__ = true;
+
+    document.addEventListener('keydown', ev => {
+      if (ev.key !== 'Enter' || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (ev.isComposing || ev.keyCode === 229) return;
+      const target = ev.target;
+      if (!target || target.closest?.(`#${HOST_ID}, #${POPOVER_ID}`)) return;
+      const isComposerEditor = Boolean(
+        target.closest?.('.surface-composer [data-lexical-editor="true"][contenteditable="true"]') ||
+        target.closest?.('.surface-composer [contenteditable="true"]') ||
+        target.closest?.('[data-testid="composer"] [contenteditable="true"], [data-testid="composer"] textarea')
+      );
+      if (!isComposerEditor) return;
+      if (hasOpenAutocompletePopup()) return;
+      const composerEl = findComposerContainer(target);
+      void runDomPreSendCheck(ev, composerEl, null);
+    }, true);
+
+    document.addEventListener('click', ev => {
+      const btn = ev.target?.closest?.('button[data-testid="send-button"]');
+      if (!btn || btn.disabled || btn.closest?.(`#${HOST_ID}, #${POPOVER_ID}`)) return;
+      const composerEl = findComposerContainer(btn);
+      void runDomPreSendCheck(ev, composerEl, btn);
+    }, true);
   }
 
   // ============================================================================
@@ -1335,6 +1730,32 @@
       flex-wrap: wrap;
     }
     .inline-advice-tag.ok { color: var(--muted); }
+    .quota-delta-row {
+      margin-top: 6px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      background: rgba(52, 211, 153, 0.09);
+      border: 1px solid rgba(52, 211, 153, 0.24);
+      color: var(--fg2);
+      font-variant-numeric: tabular-nums;
+    }
+    .quota-delta-row.empty {
+      background: transparent;
+      border: 1px dashed var(--border);
+      color: var(--muted);
+      padding: 3px 8px;
+      font-size: 10.5px;
+    }
+    .quota-delta-val {
+      color: var(--ok);
+      font-weight: 700;
+    }
     .gate-backdrop {
       position: fixed;
       inset: 0;
@@ -1523,7 +1944,7 @@
     } catch { }
   }
 
-  function showSendGate(advice, canSwitch, targetLabel) {
+  function showSendGate(advice, canSwitch, targetLabel, mode = 'fetch') {
     return new Promise(resolve => {
       ensureDomCreated();
       if (state.gateResolve) { try { state.gateResolve('keep'); } catch { } }
@@ -1537,16 +1958,21 @@
         syncNativeOverlayZOrder();
         resolve(choice);
       };
-      renderSendGate(advice, canSwitch, targetLabel);
+      renderSendGate(advice, canSwitch, targetLabel, mode);
       if (gateBackdropEl) gateBackdropEl.classList.add('open');
       syncNativeOverlayZOrder();
     });
   }
 
-  function renderSendGate(advice, canSwitch, targetLabel) {
+  function renderSendGate(advice, canSwitch, targetLabel, mode = 'fetch') {
     if (!gateBoxEl) return;
     syncTheme();
     const sevText = advice.severity === 'critical' ? '配額即將用盡' : (advice.severity === 'warn' ? '配額偏低' : '省量建議');
+    const noteText = canSwitch
+      ? (mode === 'dom'
+        ? '點擊「改用建議模型送出」會自動為您切換對話框的模型選單後立即送出。'
+        : '「改用建議模型送出」僅套用在這一則訊息；若要長期改用，請在對話框的模型選單切換。')
+      : '無法自動切換模型，請取消後至對話框的模型選單手動切換，再重新送出。';
     gateBoxEl.innerHTML = `
       <div class="gate-hdr">
         <span class="gate-title">💡 送出前省量檢查</span>
@@ -1560,11 +1986,9 @@
       </div>
       <div class="advice-reasons">${advice.reasons.map(r => `<div>• ${escHtml(r)}</div>`).join('')}</div>
       ${advice.contextTip ? `<div class="context-tip" style="margin-top:8px">⚠️ ${escHtml(advice.contextTip)}</div>` : ''}
-      <div class="gate-note">${canSwitch
-        ? '「改用建議模型送出」僅套用在這一則訊息；若要長期改用，請在對話框的模型選單切換。'
-        : '無法自動改寫這則訊息的模型，請取消後至對話框的模型選單手動切換，再重新送出。'}</div>
+      <div class="gate-note">${escHtml(noteText)}</div>
       <div class="gate-actions">
-        ${canSwitch ? '<button type="button" class="gate-btn primary" data-gaction="switch">✅ 改用建議模型送出</button>' : ''}
+        ${canSwitch ? `<button type="button" class="gate-btn primary" data-gaction="switch">✅ 改用 ${escHtml(targetLabel || advice.recommendedLabel)} 並送出</button>` : ''}
         <button type="button" class="gate-btn" data-gaction="keep">照原模型送出</button>
         <button type="button" class="gate-btn" data-gaction="cancel">取消（不送出）</button>
       </div>
@@ -1863,7 +2287,7 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.5.0')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.6.0')}</span>
       </div>
     `;
   }
@@ -2063,6 +2487,29 @@
             const expandedReasonHtml = expanded && adv
               ? `<div class="advice-reasons" style="margin-top:6px">${adv.reasons.map(r => `<div>• ${escHtml(r)}</div>`).join('')}${adv.contextTip ? `<div class="context-tip">⚠️ ${escHtml(adv.contextTip)}</div>` : ''}</div>`
               : '';
+            const qu = c.quotaUsage && c.quotaUsage.hasData ? c.quotaUsage : null;
+            const quotaDeltaRowHtml = qu
+              ? `<div class="quota-delta-row"><span>📉 模型配額變化</span><span class="quota-delta-val">${escHtml(qu.compactSummary)}</span></div>`
+              : `<div class="quota-delta-row empty"><span>📉 模型配額變化：尚無即時紀錄（啟用後新對話將自動記錄從幾%扣到幾%）</span></div>`;
+            const quotaDetailRows = [];
+            if (expanded && qu && Array.isArray(qu.pools)) {
+              for (const p of qu.pools) {
+                for (const [wLabel, wObj] of [['5h', p.h5], ['7d', p.d7]]) {
+                  if (!wObj || !Array.isArray(wObj.segments)) continue;
+                  for (const seg of wObj.segments) {
+                    quotaDetailRows.push(
+                      `<div class="sub-model-row"><span>• ${escHtml(fmtDateTimeShort(seg.endTs || seg.startTs))} · ${escHtml(p.shortTitle)} ${wLabel}</span><span style="color:var(--ok);font-weight:600">${seg.fromPct}% → ${seg.toPct}%（扣 ${seg.deltaPct}%）</span></div>`
+                    );
+                  }
+                }
+              }
+            }
+            const quotaDetailHtml = quotaDetailRows.length > 0
+              ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:4px">
+                  <div style="font-size:10.5px;color:var(--muted);font-weight:600">📉 配額百分比扣減分段紀錄（從幾% → 幾%）</div>
+                  ${quotaDetailRows.join('')}
+                </div>`
+              : '';
             const subagentDetailHtml = expanded && Array.isArray(c.subagents) && c.subagents.length > 0
               ? `<div style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--border);display:flex;flex-direction:column;gap:4px">
                   <div style="font-size:10.5px;color:var(--muted);font-weight:600">🤖 已併入此對話之子代理明細（共 ${c.subagents.length} 個）</div>
@@ -2074,17 +2521,17 @@
                   `).join('')}
                 </div>`
               : '';
-            const modelsDetailHtml = expanded && ((Array.isArray(c.byModel) && c.byModel.length > 0) || subagentDetailHtml)
+            const modelsDetailHtml = expanded && ((Array.isArray(c.byModel) && c.byModel.length > 0) || subagentDetailHtml || quotaDetailHtml)
               ? `<div class="conv-models-detail">${(c.byModel || []).map(m => `
                   <div class="sub-model-row">
                     <span>• ${escHtml(m.model)}（${m.calls} 次）</span>
                     <span>總 ${escHtml(fmtTokens(m.totalTokens))}（輸入 ${escHtml(fmtTokens(m.inputTokens))} / 快取 ${escHtml(fmtTokens(m.cacheReadTokens))} / 輸出 ${escHtml(fmtTokens(m.outputTokens))}）· ${escHtml(fmtTwd(m.costUsd * data.rate))}</span>
                   </div>
-                `).join('')}${subagentDetailHtml}${expandedReasonHtml}</div>`
+                `).join('')}${quotaDetailHtml}${subagentDetailHtml}${expandedReasonHtml}</div>`
               : '';
             const modelBadges = (c.byModel || []).slice(0, 3).map(m => `<span class="chip">${escHtml(parser.makeShortModelLabel(m.model))}</span>`).join('');
             return `
-              <div class="conv-card" data-maction="toggle-conv" data-cid="${escHtml(c.cascadeId)}" title="點擊展開或收合此對話各模型用量拆解與省量建議">
+              <div class="conv-card" data-maction="toggle-conv" data-cid="${escHtml(c.cascadeId)}" title="點擊展開或收合此對話各模型用量拆解、配額扣減與省量建議">
                 <div class="conv-top">
                   <div class="conv-title-col">
                     <div class="conv-title">${expanded ? '▾ ' : '▸ '}${escHtml(c.title)}</div>
@@ -2105,6 +2552,7 @@
                   <span>輸入 ${escHtml(fmtTokens(c.inputTokens))} · 快取 ${escHtml(fmtTokens(c.cacheReadTokens))} · 輸出 ${escHtml(fmtTokens(c.outputTokens))}${c.thinkingTokens > 0 ? `（思考 ${escHtml(fmtTokens(c.thinkingTokens))}）` : ''}</span>
                   <span class="model-chips" style="margin-top:0">${modelBadges}</span>
                 </div>
+                ${quotaDeltaRowHtml}
                 ${inlineAdvHtml}
                 ${modelsDetailHtml}
               </div>
@@ -2366,8 +2814,10 @@
 
   async function bootstrap() {
     installPassiveFetchObserver();
+    installComposerPreSendGate();
     bindGlobalListeners();
     await loadInitialPrefsAndMeta();
+    notifyMainTurnActivity('active');
 
     const tryMount = () => {
       if (!document.body) return;
@@ -2390,6 +2840,7 @@
       }
       renderBadge();
       if (state.panelOpen) renderPanel();
+      notifyMainTurnActivity('active');
     }, 5000);
 
     restartAutoRefreshTimer();

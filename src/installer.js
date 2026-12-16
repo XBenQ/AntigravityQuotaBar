@@ -18,12 +18,14 @@ const crypto = require('crypto');
 const childProcess = require('child_process');
 const { readAsarLayout, patchAndInjectAsar, sha256File } = require('./asar-utils');
 const usageRecovery = require('./usage-recovery');
+const quotaLedger = require('./quota-ledger');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const L10N_DIR = path.join(PROJECT_ROOT, 'l10n');
 const PROJECT_BACKUPS_DIR = path.join(PROJECT_ROOT, 'backups');
 const PROJECT_USAGE_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'usage-history-archive.json');
-const TOOL_VERSION = '1.5.0';
+const PROJECT_LEDGER_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'quota-ledger-archive.json');
+const TOOL_VERSION = '1.6.0';
 
 const TAGS = Object.freeze({
   PRELOAD_START: '// --- AntigravityQuotaBar Preload Start ---',
@@ -300,7 +302,8 @@ function generatePreloadSnippet() {
     '    savePrefs: (patch) => electron_1.ipcRenderer.invoke("agy-quota-bar:save-prefs", patch || {}),',
     '    getMeta: () => electron_1.ipcRenderer.invoke("agy-quota-bar:get-meta"),',
     '    getConversationUsage: (opts) => electron_1.ipcRenderer.invoke("agy-quota-bar:get-conversation-usage", opts || {}),',
-    '    setOverlayOpen: (open) => electron_1.ipcRenderer.invoke("agy-quota-bar:set-overlay-open", { open: Boolean(open) })',
+    '    setOverlayOpen: (open) => electron_1.ipcRenderer.invoke("agy-quota-bar:set-overlay-open", { open: Boolean(open) }),',
+    '    notifyTurnActivity: (info) => electron_1.ipcRenderer.invoke("agy-quota-bar:notify-turn-activity", info || {})',
     '  });',
     '} catch (_agyQuotaPreloadErr) {}',
     TAGS.PRELOAD_END,
@@ -420,6 +423,7 @@ function verifyFinalAsar(asarPath) {
     ['已打包 dist/quota-monitor-parser.js', info.layout.files.has('dist/quota-monitor-parser.js')],
     ['已打包 dist/quota-monitor-advisor.js', info.layout.files.has('dist/quota-monitor-advisor.js')],
     ['已打包 dist/quota-monitor-usage-recovery.js', info.layout.files.has('dist/quota-monitor-usage-recovery.js')],
+    ['已打包 dist/quota-monitor-ledger.js', info.layout.files.has('dist/quota-monitor-ledger.js')],
     ['已打包 dist/quota-monitor-usage.js', info.layout.files.has('dist/quota-monitor-usage.js')],
     ['已打包 dist/quota-monitor-main.js', info.layout.files.has('dist/quota-monitor-main.js')],
     ['已打包 dist/quota-monitor-renderer.js', info.layout.files.has('dist/quota-monitor-renderer.js')]
@@ -437,6 +441,7 @@ function verifyFinalAsar(asarPath) {
     'dist/quota-monitor-parser.js',
     'dist/quota-monitor-advisor.js',
     'dist/quota-monitor-usage-recovery.js',
+    'dist/quota-monitor-ledger.js',
     'dist/quota-monitor-usage.js',
     'dist/quota-monitor-main.js',
     'dist/quota-monitor-renderer.js'
@@ -471,6 +476,7 @@ function checkLocalSourceSyntax() {
     path.join(PROJECT_ROOT, 'src', 'quota-parser.js'),
     path.join(PROJECT_ROOT, 'src', 'model-advisor.js'),
     path.join(PROJECT_ROOT, 'src', 'usage-recovery.js'),
+    path.join(PROJECT_ROOT, 'src', 'quota-ledger.js'),
     path.join(PROJECT_ROOT, 'src', 'conversation-usage.js'),
     path.join(PROJECT_ROOT, 'src', 'quota-monitor-main.js'),
     path.join(PROJECT_ROOT, 'src', 'quota-monitor-renderer.js'),
@@ -573,6 +579,15 @@ function runRepair(args) {
         projectArchivePath: PROJECT_USAGE_ARCHIVE,
         persist: true
       });
+      // 同步永久備份各對話配額 % 扣除帳本
+      usageRecovery.writeArchiveConfig(realStateDir, {
+        projectArchivePath: PROJECT_USAGE_ARCHIVE,
+        projectLedgerArchivePath: PROJECT_LEDGER_ARCHIVE
+      });
+      const syncedLedger = quotaLedger.loadResilientLedger(realStateDir, PROJECT_LEDGER_ARCHIVE);
+      if (Object.keys(syncedLedger.conversations || {}).length > 0 || syncedLedger.lastSnapshot) {
+        quotaLedger.saveResilientLedger(realStateDir, syncedLedger, PROJECT_LEDGER_ARCHIVE);
+      }
       console.log(
         `[保護] 已同步永久保存 ${rec.afterCount} 個歷史對話用量（含 ${rec.withTokensCount} 筆有 Token 紀錄，累計 ${(rec.totalTokens / 1e9).toFixed(2)}B Token，更新不遺失）。`
       );
@@ -631,6 +646,7 @@ function runRepair(args) {
       ['dist/quota-monitor-parser.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'quota-parser.js'))],
       ['dist/quota-monitor-advisor.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'model-advisor.js'))],
       ['dist/quota-monitor-usage-recovery.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'usage-recovery.js'))],
+      ['dist/quota-monitor-ledger.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'quota-ledger.js'))],
       ['dist/quota-monitor-usage.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'conversation-usage.js'))],
       ['dist/quota-monitor-main.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'quota-monitor-main.js'))],
       ['dist/quota-monitor-renderer.js', fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'quota-monitor-renderer.js'))]
