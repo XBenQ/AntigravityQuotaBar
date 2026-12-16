@@ -65,14 +65,14 @@
 ## 📦 安裝方式
 
 ### 方式 A：把提示詞貼給 AI 助手，全自動安裝（推薦）
-1. 確認電腦已安裝 Windows 版 **Google Antigravity** 與 **Node.js v20 以上**（[nodejs.org](https://nodejs.org/) 下載預設 LTS 版）。
-2. 將本專案的 GitHub 網址搭配以下提示詞貼進您的 **Antigravity**（或其他 AI 助手）：
+直接複製以下提示詞貼進您的 **Antigravity**（或其他 AI 助手），由 AI 全自動幫您完成環境檢查與安裝：
 
 ```text
 請幫我安裝 Antigravity 右上角模型用量監控與繁體中文化工具：
 儲存庫網址：https://github.com/XBenQ/AntigravityQuotaBar
 
-請先讀取儲存庫裡的 AI_INSTALL_GUIDE.md，並嚴格依照裡面的步驟幫我檢查環境、下載到本機固定資料夾、完成語法與 --dry-run 隔離測試，並在我的桌面建立一鍵修復捷徑。
+請先確認我的電腦為 Windows 且已安裝 Google Antigravity，並檢查是否已安裝 Node.js v20 以上（若尚未安裝，請幫我透過 winget 安裝 OpenJS.NodeJS.LTS 或引導我至 https://nodejs.org/ 下載預設 LTS 版）。
+接著請讀取儲存庫裡的 AI_INSTALL_GUIDE.md，嚴格依照步驟幫我下載到本機固定資料夾、完成語法與 --dry-run 隔離測試，並在我的桌面建立一鍵修復捷徑。
 （如果目前正在 Antigravity 內部對話執行，請勿直接關閉 Antigravity，建好捷徑後引導我點兩下桌面捷徑完成重啟套用即可。）
 ```
 

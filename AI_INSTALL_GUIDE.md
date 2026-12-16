@@ -13,7 +13,7 @@
 
 ## 1. 檢查前置環境
 確認使用者電腦已具備以下兩項：
-1. **Node.js v20 以上**：執行 `node -v`。若未安裝，請引導使用者至 `https://nodejs.org/` 安裝預設 LTS 版本。
+1. **Node.js v20 以上**：執行 `node -v`。若未安裝或版本低於 v20，請優先嘗試透過 `winget install --id OpenJS.NodeJS.LTS --silent --accept-package-agreements --accept-source-agreements` 自動安裝 LTS 版本（若無 `winget` 再引導使用者至 `https://nodejs.org/` 下載預設 LTS 版本）。
 2. **Antigravity 安裝路徑**：確認 `%LOCALAPPDATA%\Programs\Antigravity\resources\app.asar`（或 `Program Files\Antigravity\resources\app.asar`）存在。
 
 ---
