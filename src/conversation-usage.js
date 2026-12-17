@@ -190,6 +190,119 @@ async function fetchAllGeneratorMetadataForCascade(callRpc, cascadeId, maxPages 
   return all;
 }
 
+function isGeminiApiModelLabel(modelLabel) {
+  const s = String(modelLabel || '');
+  return /gemini|neon|carbon|hydrogen|argon|flash/i.test(s);
+}
+
+/**
+ * 專為 Gemini API 金鑰（BYOK）模式計算「今日 / 本月 / 自起算日起」的 Gemini 模型用量與估算費用（純函式）
+ */
+function summarizeApiKeyUsage(conversations, options = {}) {
+  const list = Array.isArray(conversations) ? conversations : [];
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const nowDate = new Date(nowMs);
+  const todayStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+  const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+  const customStartRaw = Number(options.apiBillingStartMs);
+  const hasCustomStart = Number.isFinite(customStartRaw) && customStartRaw > 0;
+  const sinceStartMs = hasCustomStart ? customStartRaw : monthStartMs;
+
+  function makeBucket(startMs) {
+    const modelMap = new Map();
+    let conversationCount = 0;
+    let calls = 0;
+    let inputTokens = 0;
+    let cacheReadTokens = 0;
+    let outputTokens = 0;
+    let thinkingTokens = 0;
+    let totalTokens = 0;
+    let costUsd = 0;
+
+    for (const c of list) {
+      const ts = Number(c.lastModifiedMs || c.createdMs || 0);
+      if (!ts || ts < startMs) continue;
+
+      const geminiModels = (Array.isArray(c.byModel) ? c.byModel : [])
+        .filter(m => isGeminiApiModelLabel(m.model));
+      if (geminiModels.length === 0) continue;
+
+      let convMatched = false;
+      for (const m of geminiModels) {
+        const mTokens = Number(m.totalTokens || 0);
+        const mCalls = Number(m.calls || 0);
+        if (mTokens <= 0 && mCalls <= 0) continue;
+        convMatched = true;
+        calls += mCalls;
+        inputTokens += Number(m.inputTokens || 0);
+        cacheReadTokens += Number(m.cacheReadTokens || 0);
+        outputTokens += Number(m.outputTokens || 0);
+        thinkingTokens += Number(m.thinkingTokens || 0);
+        totalTokens += mTokens;
+        costUsd += Number(m.costUsd || 0);
+
+        let agg = modelMap.get(m.model);
+        if (!agg) {
+          agg = {
+            model: m.model,
+            calls: 0,
+            inputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            thinkingTokens: 0,
+            totalTokens: 0,
+            costUsd: 0,
+            costTwd: 0
+          };
+          modelMap.set(m.model, agg);
+        }
+        agg.calls += mCalls;
+        agg.inputTokens += Number(m.inputTokens || 0);
+        agg.cacheReadTokens += Number(m.cacheReadTokens || 0);
+        agg.outputTokens += Number(m.outputTokens || 0);
+        agg.thinkingTokens += Number(m.thinkingTokens || 0);
+        agg.totalTokens += mTokens;
+        agg.costUsd = Number((agg.costUsd + Number(m.costUsd || 0)).toFixed(6));
+        agg.costTwd = Number((agg.costUsd * USD_TO_TWD_RATE).toFixed(2));
+      }
+      if (convMatched) conversationCount += 1;
+    }
+
+    const inputPlusCache = inputTokens + cacheReadTokens;
+    const cacheHitRate = inputPlusCache > 0 ? Number((cacheReadTokens / inputPlusCache).toFixed(4)) : 0;
+    const topModels = [...modelMap.values()]
+      .sort((a, b) => (b.costUsd - a.costUsd) || (b.totalTokens - a.totalTokens))
+      .slice(0, 5);
+
+    return {
+      startMs,
+      conversationCount,
+      calls,
+      inputTokens,
+      cacheReadTokens,
+      outputTokens,
+      thinkingTokens,
+      totalTokens,
+      cacheHitRate,
+      costUsd: Number(costUsd.toFixed(4)),
+      costTwd: Number((costUsd * USD_TO_TWD_RATE).toFixed(1)),
+      topModels
+    };
+  }
+
+  return {
+    generatedAtMs: nowMs,
+    usdToTwdRate: USD_TO_TWD_RATE,
+    todayStartMs,
+    monthStartMs,
+    hasCustomStart,
+    sinceStartMs,
+    today: makeBucket(todayStartMs),
+    thisMonth: makeBucket(monthStartMs),
+    sinceStart: makeBucket(sinceStartMs)
+  };
+}
+
 /**
  * 彙整對話陣列的總計與分模型統計（純函式）
  */
@@ -267,6 +380,10 @@ function aggregateUsageReport(conversations, options = {}) {
     },
     conversations: list,
     byModel,
+    apiUsage: summarizeApiKeyUsage(list, {
+      nowMs: options.nowMs,
+      apiBillingStartMs: options.apiBillingStartMs
+    }),
     cacheStats: options.cacheStats || null
   };
 }
@@ -421,6 +538,7 @@ async function collectConversationUsageReport(options = {}) {
 
   return aggregateUsageReport(results, {
     nowMs: options.nowMs,
+    apiBillingStartMs: options.apiBillingStartMs,
     fromCacheFallback: Boolean(rpcFailedReason),
     fallbackReason: rpcFailedReason,
     cacheStats: {
@@ -447,6 +565,8 @@ module.exports = {
   summarizeConversationMetadata,
   buildConversationFingerprint,
   mergeConversationRecords,
+  isGeminiApiModelLabel,
+  summarizeApiKeyUsage,
   aggregateUsageReport,
   collectConversationUsageReport
 };

@@ -22,6 +22,9 @@
   const HOST_ID = 'agy-quota-bar-host';
   const POPOVER_ID = 'agy-quota-bar-popover';
   const STYLE_FIX_ID = 'agy-quota-bar-host-fix';
+  const SETTINGS_API_HOST_ID = 'agy-quota-settings-api-host';
+  const AI_STUDIO_USAGE_URL = 'https://aistudio.google.com/usage';
+  const GCP_BILLING_URL = 'https://console.cloud.google.com/billing';
 
   const state = {
     prefs: {
@@ -31,10 +34,14 @@
       windowMode: 'auto',
       pinnedPoolKey: 'auto',
       detailRange: 'all',
-      preSendAdvice: true
+      preSendAdvice: true,
+      apiKeyMode: 'auto',
+      apiBadgeMetric: 'today_cost',
+      apiKeyDetected: false,
+      apiBillingStartMs: 0
     },
     meta: {
-      toolVersion: '1.7.0',
+      toolVersion: '1.8.0',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -46,6 +53,9 @@
     lastError: null,
     loading: false,
     panelOpen: false,
+    // Gemini API 金鑰（BYOK）偵測狀態
+    apiKeyLiveDetected: null,
+    apiKeySuffix: '',
     // 詳細統計視窗狀態
     detailOpen: false,
     gateOpen: false,
@@ -181,7 +191,8 @@
               currentLabel: label,
               liveModels: state.snapshot?.models || [],
               remainingFraction: typeof modelEntry?.remainingFraction === 'number' ? modelEntry.remainingFraction : null,
-              conversationStats: conv
+              conversationStats: conv,
+              apiMode: isApiKeyDisplayActive()
             });
 
             if (advice && advice.shouldPrompt) {
@@ -371,8 +382,8 @@
             return effort ? `${m.productLabel} (${effort})` : m.productLabel;
           }
         }
-        // 若尚未載入 snapshot，仍從文字解析常見系列名
-        const fallbackMatch = combined.match(/(Gemini\s*4\s*(?:Neon|Carbon|Hydrogen|Argon)|Claude\s*(?:Opus|Sonnet|Haiku)\s*[\d.]+|Orchestrator)/i);
+        // 若尚未載入 snapshot 或使用 API 模型名稱，仍從文字解析常見系列名
+        const fallbackMatch = combined.match(/(Gemini\s*[\d.]+\s*(?:Neon|Carbon|Hydrogen|Argon|Pro(?:\s*Preview)?|Flash(?:\s*Lite)?|Ultra)|Claude\s*(?:Opus|Sonnet|Haiku)\s*[\d.]+|GPT-OSS(?:\s*\d+[A-Z]*)?|Orchestrator)/i);
         if (fallbackMatch) {
           const base = fallbackMatch[1].replace(/\s+/g, ' ').trim();
           return effort ? `${base} (${effort})` : base;
@@ -543,12 +554,21 @@
       return;
     }
 
-    const currentLabel = detectActiveModelSpecFromDom(composerEl);
+    const currentLabel = detectActiveModelSpecFromDom(composerEl) || state.activeModelHint || detectActiveModelFromDom();
     const liveModels = Array.isArray(state.snapshot?.models) ? state.snapshot.models : [];
-    if (!currentLabel || liveModels.length === 0) {
+    if (!currentLabel) {
       notifyMainTurnActivity('turn_start', composerEl);
       schedulePostTurnReadOnlySync();
       return;
+    }
+
+    const apiActive = isApiKeyDisplayActive();
+    // 若處於自動 API 偵測尚未觸發、且目前選用 Gemini 模型但訂閱 Gemini 配額池已全數 0% 耗盡，自動判定為 BYOK API 模式
+    if (!apiActive && (state.prefs.apiKeyMode || 'auto') === 'auto' && /gemini/i.test(currentLabel) && liveModels.length > 0) {
+      const geminiModels = liveModels.filter(m => /gemini/i.test(String(m?.productLabel || '')) && !/orchestrator/i.test(String(m?.productLabel || '')));
+      if (geminiModels.length > 0 && geminiModels.every(m => m.isExhausted === true || (typeof m.remainingFraction === 'number' && m.remainingFraction <= 0))) {
+        markApiKeyAutoDetected(true);
+      }
     }
 
     const cascadeId = extractCurrentCascadeIdFromLocation();
@@ -567,7 +587,8 @@
       currentLabel,
       liveModels,
       remainingFraction: typeof modelEntry?.remainingFraction === 'number' ? modelEntry.remainingFraction : null,
-      conversationStats: conv
+      conversationStats: conv,
+      apiMode: isApiKeyDisplayActive()
     });
 
     if (!advice || !advice.shouldPrompt) {
@@ -750,6 +771,9 @@
       state.detailLoading = false;
       state.detailPreloading = false;
       if (state.detailOpen) renderDetailModal();
+      renderBadge();
+      if (state.panelOpen) renderPanel();
+      syncSettingsApiUsageCard();
     }
   }
 
@@ -1072,6 +1096,25 @@
     .pill:hover {
       background: var(--bg-hover);
       border-color: rgba(148, 163, 184, 0.45);
+    }
+    .pill.api-mode {
+      border-color: rgba(52, 211, 153, 0.42);
+      background: rgba(52, 211, 153, 0.09);
+    }
+    .pill.api-mode:hover {
+      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(52, 211, 153, 0.16);
+    }
+    .api-key-ico {
+      font-size: 11px;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .api-val {
+      font-variant-numeric: tabular-nums;
+      font-weight: 700;
+      color: var(--ok);
+      letter-spacing: -0.01em;
     }
     .pill:active { transform: scale(0.98); }
     .model {
@@ -1428,6 +1471,160 @@
       color: var(--muted);
       font-size: 12px;
       line-height: 1.6;
+    }
+
+    /* ---- Gemini API 金鑰（BYOK）即時用量卡片 ---- */
+    .api-usage-card {
+      background: linear-gradient(135deg, rgba(52, 211, 153, 0.10), rgba(96, 165, 250, 0.07));
+      border: 1px solid rgba(52, 211, 153, 0.34);
+      border-radius: 10px;
+      padding: 10px 11px;
+      margin-bottom: 8px;
+    }
+    :host([data-theme="light"]) .api-usage-card {
+      background: linear-gradient(135deg, rgba(5, 150, 105, 0.08), rgba(37, 99, 235, 0.06));
+      border-color: rgba(5, 150, 105, 0.32);
+    }
+    .api-card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .api-card-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--fg);
+    }
+    .api-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 999px;
+      color: var(--ok);
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.30);
+    }
+    .api-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ok);
+      display: inline-block;
+    }
+    .api-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    .api-kpi {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 7px;
+      min-width: 0;
+    }
+    .api-kpi-lbl {
+      font-size: 10px;
+      color: var(--muted);
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .api-kpi-val {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--fg);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .api-kpi-val.money { color: var(--ok); }
+    .api-kpi-sub {
+      font-size: 10px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .api-models-mini {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 8px;
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+    }
+    .api-model-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 10.5px;
+      color: var(--fg2);
+    }
+    .api-model-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .api-model-stat {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .api-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .api-btn {
+      all: unset;
+      box-sizing: border-box;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--btn-bg);
+      border: 1px solid var(--border);
+      color: var(--fg2);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+    .api-btn:hover {
+      background: var(--btn-hover);
+      color: var(--fg);
+      border-color: var(--accent-border);
+    }
+    .api-btn.primary {
+      background: var(--accent-bg);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .api-note {
+      margin-top: 6px;
+      font-size: 9.8px;
+      color: var(--muted);
+      line-height: 1.4;
     }
 
     /* ---- 詳細對話花費統計視窗 (Modal) ---- */
@@ -2080,7 +2277,11 @@
         const tagText = tagParts.join(' · ');
         const subParts = [];
         if (opt.reasonShort) subParts.push(opt.reasonShort);
-        if (typeof opt.remainingPct === 'number') subParts.push(`目前池剩餘 ${opt.remainingPct}%`);
+        if (isApiKeyDisplayActive() && opt.vendor === 'gemini') {
+          subParts.push('API 按量計費');
+        } else if (typeof opt.remainingPct === 'number') {
+          subParts.push(`目前池剩餘 ${opt.remainingPct}%`);
+        }
         return `
           <button type="button" class="gate-opt-btn ${isPrimary ? 'primary' : 'alt'} ${isUpgrade ? 'upgrade' : ''}" data-gaction="switch-opt" data-opt-idx="${idx}">
             <div class="gate-opt-top">
@@ -2181,6 +2382,286 @@
     syncNativeOverlayZOrder();
   }
 
+  function isGeminiApiModelName(name) {
+    return /gemini|neon|carbon|hydrogen|argon|flash/i.test(String(name || ''));
+  }
+
+  function openSafeExternalUrl(url) {
+    const safeUrl = String(url || '').trim();
+    if (!safeUrl) return;
+    const api = window.agyQuotaMonitor;
+    if (api && typeof api.openExternal === 'function') {
+      api.openExternal(safeUrl).catch(() => { });
+      return;
+    }
+    try {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    } catch { }
+  }
+
+  function findSettingsApiKeyCardContainer() {
+    if (!document.body) return null;
+    try {
+      const candidates = document.querySelectorAll('div, section');
+      let bestEl = null;
+      let bestLen = Infinity;
+      for (const el of candidates) {
+        if (!el || el.id === HOST_ID || el.id === POPOVER_ID || el.id === SETTINGS_API_HOST_ID) continue;
+        if (el.closest && (el.closest('#' + HOST_ID) || el.closest('#' + POPOVER_ID) || el.closest('#' + SETTINGS_API_HOST_ID))) continue;
+        const txt = String(el.textContent || '');
+        if (txt.length < 25 || txt.length > 900) continue;
+        const hasTitle = /Gemini\s*API\s*(金鑰|Key)/i.test(txt);
+        const hasContext = /(your Google AI Studio key|Google AI Studio|API\s*(金鑰|Keys)|執行中|Active|已儲存\s*Gemini|Saved Gemini|管理\s*API|Manage API|刪除金鑰|Delete key)/i.test(txt);
+        if (!hasTitle || !hasContext) continue;
+        // 避免抓到包含整個「Gemini 模型 / Claude 和 GPT 模型」的大外框
+        if (/每週剩餘限制|Weekly.*limit|Claude\s*(和|and)\s*GPT/i.test(txt)) continue;
+        if (txt.length < bestLen) {
+          bestEl = el;
+          bestLen = txt.length;
+        }
+      }
+      return bestEl;
+    } catch {
+      return null;
+    }
+  }
+
+  function markApiKeyAutoDetected(detected) {
+    const val = detected === true;
+    state.apiKeyLiveDetected = val;
+    if (state.prefs.apiKeyDetected !== val) {
+      state.prefs.apiKeyDetected = val;
+      const api = window.agyQuotaMonitor;
+      if (api && typeof api.savePrefs === 'function') {
+        api.savePrefs({ apiKeyDetected: val }).catch(() => { });
+      }
+      renderBadge();
+      syncSettingsApiUsageCard();
+    }
+  }
+
+  function detectByokApiKeyStateFromDom() {
+    let liveResult = null;
+    let suffix = '';
+    try {
+      // 1) 檢查設定頁「Gemini API 金鑰」區塊
+      const settingsCard = findSettingsApiKeyCardContainer();
+      if (settingsCard) {
+        const txt = String(settingsCard.textContent || '');
+        const hasActiveWord = /執行中|\bActive\b|已儲存\s*Gemini\s*API\s*(?:金鑰|key)|Saved\s*Gemini\s*API\s*key|管理\s*API\s*(?:金鑰|key)|Manage\s*API\s*Key|顯示\s*API\s*(?:金鑰|key)|Show\s*API\s*key|隱藏\s*API\s*(?:金鑰|key)|Hide\s*API\s*key|刪除金鑰|Delete\s*key/i.test(txt);
+        const maskMatch = txt.match(/[•●\*]{4,}([A-Za-z0-9_-]{2,6})/) || txt.match(/\bAIza[A-Za-z0-9_-]{4,}([A-Za-z0-9_-]{4})\b/);
+        if (maskMatch) suffix = maskMatch[1];
+        if (hasActiveWord || Boolean(maskMatch)) {
+          liveResult = true;
+        } else {
+          // 僅當設定頁明確顯示「尚未新增金鑰」且輸入框全空時，才判定為未啟用
+          const inputs = settingsCard.querySelectorAll('input');
+          let hasInputVal = false;
+          for (const inp of inputs) {
+            if (String(inp.value || '').trim().length > 0) hasInputVal = true;
+          }
+          const hasUnconfiguredHint = /新增你的\s*Google\s*AI\s*Studio|Add your\s*Google\s*AI\s*Studio\s*key/i.test(txt);
+          if (hasInputVal) {
+            liveResult = true;
+          } else if (hasUnconfiguredHint) {
+            liveResult = false;
+          }
+        }
+      }
+
+      // 2) 檢查目前畫面上開啟的模型選擇器、方案彈窗或橫幅是否顯示 Gemini 平台 API / BYOK 金鑰字樣
+      if (liveResult === null) {
+        const menus = findVisibleMenuElements('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], [data-state="open"], div');
+        for (const el of menus) {
+          if (!el || el.id === HOST_ID || el.id === POPOVER_ID || el.id === SETTINGS_API_HOST_ID) continue;
+          const txt = String(el.textContent || '');
+          if (txt.length > 4500) continue;
+          if (/正使用你的\s*Gemini\s*API\s*金鑰|Using your Gemini API key|Gemini\s*平台\s*API|Gemini\s*platform\s*API|僅依實際使用的\s*Token\s*付費|Pay only for the tokens you use|billed through Gemini platform API|已儲存\s*Gemini\s*API\s*金鑰|Saved Gemini API key/i.test(txt)) {
+            liveResult = true;
+            break;
+          }
+        }
+      }
+
+      // 3) 檢查對話框模型觸發鈕或 Composer 狀態標籤是否帶有 API 金鑰提示
+      if (liveResult === null) {
+        const trigger = findModelTriggerEl();
+        if (trigger) {
+          const trigTxt = `${trigger.textContent || ''} ${trigger.getAttribute?.('aria-label') || ''}`;
+          if (/Gemini\s*平台\s*API|Gemini\s*platform\s*API|API\s*(?:金鑰|Key)|BYOK/i.test(trigTxt)
+            || trigger.querySelector?.('[data-testid*="api-key" i], [aria-label*="API" i]')) {
+            liveResult = true;
+          }
+        }
+      }
+    } catch { }
+
+    state.apiKeyLiveDetected = liveResult;
+    if (suffix) state.apiKeySuffix = suffix;
+
+    if (liveResult === true && state.prefs.apiKeyDetected !== true) {
+      state.prefs.apiKeyDetected = true;
+      const api = window.agyQuotaMonitor;
+      if (api && typeof api.savePrefs === 'function') {
+        api.savePrefs({ apiKeyDetected: true }).catch(() => { });
+      }
+    } else if (liveResult === false && state.prefs.apiKeyDetected === true) {
+      state.prefs.apiKeyDetected = false;
+      const api = window.agyQuotaMonitor;
+      if (api && typeof api.savePrefs === 'function') {
+        api.savePrefs({ apiKeyDetected: false }).catch(() => { });
+      }
+    }
+    return liveResult;
+  }
+
+  function isApiKeyDisplayActive() {
+    const mode = state.prefs.apiKeyMode || 'auto';
+    if (mode === 'on') return true;
+    if (mode === 'off') return false;
+    return state.apiKeyLiveDetected === true || state.prefs.apiKeyDetected === true;
+  }
+
+  function computeLocalApiUsageSummary() {
+    const report = state.detailReport;
+    const usdRate = Number(report?.usdToTwdRate || 32);
+    const nowMs = Date.now();
+    const nowDate = new Date(nowMs);
+    const todayStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+    const customStartMs = Number(state.prefs.apiBillingStartMs || 0);
+    const hasCustomStart = Number.isFinite(customStartMs) && customStartMs > 0;
+    const sinceStartMs = hasCustomStart ? customStartMs : monthStartMs;
+
+    const emptyBucket = (startMs) => ({
+      startMs,
+      conversationCount: 0,
+      calls: 0,
+      inputTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 0,
+      thinkingTokens: 0,
+      totalTokens: 0,
+      cacheHitRate: 0,
+      costUsd: 0,
+      costTwd: 0,
+      topModels: []
+    });
+
+    const convs = Array.isArray(report?.conversations) ? report.conversations : [];
+    const buildBucket = (startMs) => {
+      const modelMap = new Map();
+      let conversationCount = 0;
+      let calls = 0;
+      let inputTokens = 0;
+      let cacheReadTokens = 0;
+      let outputTokens = 0;
+      let thinkingTokens = 0;
+      let totalTokens = 0;
+      let costUsd = 0;
+
+      for (const c of convs) {
+        const ts = Number(c.lastModifiedMs || c.createdMs || 0);
+        if (!ts || ts < startMs) continue;
+        const gModels = (Array.isArray(c.byModel) ? c.byModel : []).filter(m => isGeminiApiModelName(m.model));
+        if (!gModels.length) continue;
+        let matched = false;
+        for (const m of gModels) {
+          const mt = Number(m.totalTokens || 0);
+          const mc = Number(m.calls || 0);
+          if (mt <= 0 && mc <= 0) continue;
+          matched = true;
+          calls += mc;
+          inputTokens += Number(m.inputTokens || 0);
+          cacheReadTokens += Number(m.cacheReadTokens || 0);
+          outputTokens += Number(m.outputTokens || 0);
+          thinkingTokens += Number(m.thinkingTokens || 0);
+          totalTokens += mt;
+          costUsd += Number(m.costUsd || 0);
+
+          let agg = modelMap.get(m.model);
+          if (!agg) {
+            agg = { model: m.model, calls: 0, totalTokens: 0, costUsd: 0, costTwd: 0 };
+            modelMap.set(m.model, agg);
+          }
+          agg.calls += mc;
+          agg.totalTokens += mt;
+          agg.costUsd = Number((agg.costUsd + Number(m.costUsd || 0)).toFixed(6));
+          agg.costTwd = Number((agg.costUsd * usdRate).toFixed(2));
+        }
+        if (matched) conversationCount += 1;
+      }
+
+      const inputPlusCache = inputTokens + cacheReadTokens;
+      const cacheHitRate = inputPlusCache > 0 ? Number((cacheReadTokens / inputPlusCache).toFixed(4)) : 0;
+      const topModels = [...modelMap.values()]
+        .sort((a, b) => (b.costUsd - a.costUsd) || (b.totalTokens - a.totalTokens))
+        .slice(0, 4);
+
+      return {
+        startMs,
+        conversationCount,
+        calls,
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+        thinkingTokens,
+        totalTokens,
+        cacheHitRate,
+        costUsd: Number(costUsd.toFixed(4)),
+        costTwd: Number((costUsd * usdRate).toFixed(1)),
+        topModels
+      };
+    };
+
+    const today = report ? buildBucket(todayStartMs) : emptyBucket(todayStartMs);
+    const thisMonth = report ? buildBucket(monthStartMs) : emptyBucket(monthStartMs);
+    const sinceStart = report ? buildBucket(sinceStartMs) : emptyBucket(sinceStartMs);
+
+    // 目前對話即時統計
+    const curCid = extractCurrentCascadeIdFromLocation() || state.lastNotifiedCascadeId || '';
+    let currentConv = null;
+    if (curCid && convs.length > 0) {
+      const hit = convs.find(c => c.cascadeId === curCid);
+      if (hit) {
+        const gModels = (Array.isArray(hit.byModel) ? hit.byModel : []).filter(m => isGeminiApiModelName(m.model));
+        let cCalls = 0;
+        let cIn = 0;
+        let cCache = 0;
+        let cTot = 0;
+        let cUsd = 0;
+        for (const m of gModels) {
+          cCalls += Number(m.calls || 0);
+          cIn += Number(m.inputTokens || 0);
+          cCache += Number(m.cacheReadTokens || 0);
+          cTot += Number(m.totalTokens || 0);
+          cUsd += Number(m.costUsd || 0);
+        }
+        const denom = cIn + cCache;
+        currentConv = {
+          cascadeId: curCid,
+          title: hit.title || '目前對話',
+          calls: cCalls,
+          totalTokens: cTot,
+          costUsd: Number(cUsd.toFixed(4)),
+          costTwd: Number((cUsd * usdRate).toFixed(1)),
+          cacheHitRate: denom > 0 ? Number((cCache / denom).toFixed(4)) : 0
+        };
+      }
+    }
+
+    return {
+      ready: Boolean(report && report.ok),
+      usdRate,
+      hasCustomStart,
+      sinceStartMs,
+      today,
+      thisMonth,
+      sinceStart,
+      currentConv
+    };
+  }
+
   function buildRingSvg(fraction, level, loading) {
     const r = 5.5;
     const c = 2 * Math.PI * r;
@@ -2204,6 +2685,7 @@
   function renderBadge() {
     if (!badgeBtn) return;
     syncTheme();
+    detectByokApiKeyStateFromDom();
 
     const detected = detectActiveModelFromDom();
     if (detected) state.activeModelHint = detected;
@@ -2215,6 +2697,69 @@
         windowMode: state.prefs.windowMode
       })
       : null;
+
+    // Gemini API 金鑰（BYOK）模式：除非使用者主動釘選了特定方案配額池，否則優先顯示即時 API 費用／Token
+    const apiActive = isApiKeyDisplayActive() && state.prefs.pinnedPoolKey === 'auto';
+    if (apiActive) {
+      badgeBtn.classList.add('api-mode');
+      const apiSum = computeLocalApiUsageSummary();
+      const isDetailed = state.prefs.displayMode === 'detailed';
+      const metric = state.prefs.apiBadgeMetric || 'today_cost';
+
+      if (!apiSum.ready) {
+        badgeBtn.innerHTML = `<span class="api-key-ico" aria-hidden="true">🔑</span><span class="model">API</span><span class="sub">${state.detailPreloading || state.detailLoading ? '統計中...' : '載入中'}</span>`;
+        badgeBtn.title = '正使用個人 Gemini API 金鑰（BYOK）\n正在背景唯讀統計本機 Token 與估算費用（零配額消耗）';
+        return;
+      }
+
+      let primaryText = fmtUsd(apiSum.today.costUsd);
+      const subParts = [];
+      if (metric === 'month_cost') {
+        const targetBucket = apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth;
+        const lbl = apiSum.hasCustomStart ? '起算' : '本月';
+        primaryText = fmtUsd(targetBucket.costUsd);
+        if (isDetailed) {
+          subParts.push(lbl);
+          subParts.push(fmtTwd(targetBucket.costTwd));
+        } else {
+          subParts.push(lbl);
+        }
+      } else if (metric === 'today_tokens') {
+        primaryText = fmtTokens(apiSum.today.totalTokens);
+        subParts.push(isDetailed ? `今日 · ${fmtUsd(apiSum.today.costUsd)}` : '今日');
+      } else {
+        // 預設：今日估算費用（USD）
+        primaryText = fmtUsd(apiSum.today.costUsd);
+        if (isDetailed) {
+          subParts.push(fmtTwd(apiSum.today.costTwd));
+          subParts.push(fmtTokens(apiSum.today.totalTokens));
+        } else {
+          subParts.push('今日');
+        }
+      }
+
+      const subHtml = subParts.length ? `<span class="sub">${escHtml(subParts.join(' · '))}</span>` : '';
+      badgeBtn.innerHTML = [
+        '<span class="api-key-ico" aria-hidden="true">🔑</span>',
+        '<span class="model">API</span>',
+        `<span class="api-val">${escHtml(primaryText)}</span>`,
+        subHtml
+      ].join('');
+
+      const liveReset = badge && badge.resetAtMs ? parser.formatResetMeta(badge.resetAtMs, Date.now()) : null;
+      const tipLines = [
+        `🔑 Gemini API 金鑰（BYOK）即時用量${state.apiKeySuffix ? `（••••${state.apiKeySuffix}）` : ''}`,
+        `今日估算：${fmtUsd(apiSum.today.costUsd)}（約 ${fmtTwd(apiSum.today.costTwd)}）｜${fmtTokens(apiSum.today.totalTokens)} Token（${apiSum.today.calls} 次）`,
+        `${apiSum.hasCustomStart ? '自起算日起' : '本月累計'}：${fmtUsd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costUsd)}（約 ${fmtTwd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costTwd)}）`,
+        apiSum.currentConv ? `目前對話：${fmtUsd(apiSum.currentConv.costUsd)}（${fmtTokens(apiSum.currentConv.totalTokens)} Token）` : null,
+        badge ? `原方案 ${badge.poolTitle}：${badge.percentText}${liveReset && liveReset.hasResetTime ? `（${liveReset.countdownText}）` : ''}` : null,
+        '點擊展開監控面板（含 AI Studio／GCP 帳單捷徑與各對話明細）'
+      ].filter(Boolean);
+      badgeBtn.title = tipLines.join('\n');
+      return;
+    }
+
+    badgeBtn.classList.remove('api-mode');
 
     if (!badge) {
       const label = state.loading ? '讀取配額...' : (state.lastError ? '配額重試' : '模型用量');
@@ -2363,6 +2908,78 @@
 
     const chartSvg = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="8" width="3" height="6.5" rx="0.8" fill="currentColor"/><rect x="6.5" y="4.5" width="3" height="10" rx="0.8" fill="currentColor"/><rect x="11.5" y="1.5" width="3" height="13" rx="0.8" fill="currentColor"/></svg>';
 
+    const apiActive = isApiKeyDisplayActive();
+    const apiSum = apiActive ? computeLocalApiUsageSummary() : null;
+    const apiModeOpts = [
+      { v: 'auto', label: '自動' },
+      { v: 'on', label: '開啟' },
+      { v: 'off', label: '關閉' }
+    ];
+    const apiMetricOpts = [
+      { v: 'today_cost', label: '今日$' },
+      { v: 'month_cost', label: '本月$' },
+      { v: 'today_tokens', label: '今日Tok' }
+    ];
+
+    let apiCardHtml = '';
+    if (apiActive && apiSum) {
+      const periodBucket = apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth;
+      const periodTitle = apiSum.hasCustomStart
+        ? `自 ${fmtDateTimeShort(apiSum.sinceStartMs)} 起`
+        : '本月累計';
+      const curConvCost = apiSum.currentConv ? fmtUsd(apiSum.currentConv.costUsd) : '—';
+      const curConvSub = apiSum.currentConv
+        ? `${fmtTokens(apiSum.currentConv.totalTokens)} · ${apiSum.currentConv.calls}次`
+        : '本對話尚無呼叫';
+      const topModels = (apiSum.today.topModels && apiSum.today.topModels.length > 0)
+        ? apiSum.today.topModels.slice(0, 3)
+        : (periodBucket.topModels || []).slice(0, 3);
+      const topModelsLabel = (apiSum.today.topModels && apiSum.today.topModels.length > 0) ? '今日' : '累計';
+      const topModelsHtml = topModels.length > 0
+        ? `<div class="api-models-mini">${topModels.map(m => `
+            <div class="api-model-row">
+              <span class="api-model-name">${escHtml(parser.makeShortModelLabel(m.model))}（${topModelsLabel}）</span>
+              <span class="api-model-stat">${m.calls}次 · ${fmtTokens(m.totalTokens)} · ${fmtUsd(m.costUsd)}</span>
+            </div>`).join('')}</div>`
+        : '';
+
+      apiCardHtml = `
+        <div class="api-usage-card">
+          <div class="api-card-hdr">
+            <span class="api-card-title">🔑 Gemini API 金鑰用量${state.apiKeySuffix ? ` (••${escHtml(state.apiKeySuffix)})` : ''}</span>
+            <span class="api-status-pill"><span class="api-dot"></span>${state.prefs.apiKeyMode === 'on' ? '手動檢視' : '執行中'}</span>
+          </div>
+          ${apiSum.ready ? `
+            <div class="api-kpi-grid">
+              <div class="api-kpi">
+                <div class="api-kpi-lbl">今日估算費用</div>
+                <div class="api-kpi-val money">${escHtml(fmtUsd(apiSum.today.costUsd))}</div>
+                <div class="api-kpi-sub">${escHtml(fmtTwd(apiSum.today.costTwd))} · ${escHtml(fmtTokens(apiSum.today.totalTokens))}</div>
+              </div>
+              <div class="api-kpi">
+                <div class="api-kpi-lbl">${escHtml(periodTitle)}</div>
+                <div class="api-kpi-val">${escHtml(fmtUsd(periodBucket.costUsd))}</div>
+                <div class="api-kpi-sub">${escHtml(fmtTwd(periodBucket.costTwd))} · ${escHtml(fmtTokens(periodBucket.totalTokens))}</div>
+              </div>
+              <div class="api-kpi">
+                <div class="api-kpi-lbl">目前對話</div>
+                <div class="api-kpi-val">${escHtml(curConvCost)}</div>
+                <div class="api-kpi-sub">${escHtml(curConvSub)}</div>
+              </div>
+            </div>
+            ${topModelsHtml}
+          ` : `<div class="api-note" style="margin-bottom:7px;">正在唯讀背景彙整本機 API Token 與估算費用，請稍候...</div>`}
+          <div class="api-actions">
+            <button type="button" class="api-btn primary" data-action="open-detail-today">📊 各對話明細</button>
+            <button type="button" class="api-btn" data-action="open-ext" data-url="${AI_STUDIO_USAGE_URL}" title="開啟 Google AI Studio 官方 API 用量頁">🌐 AI Studio</button>
+            <button type="button" class="api-btn" data-action="open-ext" data-url="${GCP_BILLING_URL}" title="開啟 Google Cloud 實際帳單報表">💳 GCP 帳單</button>
+            <button type="button" class="api-btn" data-action="api-reset-start" title="${apiSum.hasCustomStart ? '點擊恢復以本月 1 日起算' : '以現在時間作為 API 計費起算點'}">${apiSum.hasCustomStart ? '↺ 恢復本月' : '⏱ 從現在起算'}</button>
+          </div>
+          <div class="api-note">※ 依本機對話 Token 紀錄與公開參考費率估算（0 配額消耗）；實際扣款以 GCP 帳單為準。</div>
+        </div>
+      `;
+    }
+
     panelEl.innerHTML = `
       <div class="hdr">
         <div class="hdr-left-group">
@@ -2385,9 +3002,25 @@
 
       ${state.lastError ? `<div class="banner-err">${escHtml(state.lastError)}</div>` : ''}
 
+      ${apiCardHtml}
+
       <div class="pool-list">${poolsHtml}</div>
 
       <div class="prefs-box">
+        <div class="pref-row">
+          <span>API 金鑰用量顯示</span>
+          <div class="seg">
+            ${apiModeOpts.map(o => `<button type="button" class="${(state.prefs.apiKeyMode || 'auto') === o.v ? 'on' : ''}" data-action="pref" data-key="apiKeyMode" data-val="${o.v}">${o.label}</button>`).join('')}
+          </div>
+        </div>
+        ${apiActive ? `
+        <div class="pref-row">
+          <span>API 膠囊指標</span>
+          <div class="seg">
+            ${apiMetricOpts.map(o => `<button type="button" class="${(state.prefs.apiBadgeMetric || 'today_cost') === o.v ? 'on' : ''}" data-action="pref" data-key="apiBadgeMetric" data-val="${o.v}">${o.label}</button>`).join('')}
+          </div>
+        </div>
+        ` : ''}
         <div class="pref-row">
           <span>自動同步（唯讀零耗費）</span>
           <div class="seg">
@@ -2417,8 +3050,259 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.7.0')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.0')}</span>
       </div>
+    `;
+  }
+
+  // ============================================================================
+  // 6.5 設定頁「模型與用量」API 金鑰區塊下方直接嵌入即時用量卡片（Shadow DOM 隔離）
+  // ============================================================================
+  const SETTINGS_CARD_STYLES = `
+    :host {
+      display: block;
+      margin-top: 10px;
+      margin-bottom: 14px;
+      font-family: "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", system-ui, sans-serif;
+      --bg: rgba(52, 211, 153, 0.07);
+      --card: rgba(255, 255, 255, 0.04);
+      --border: rgba(52, 211, 153, 0.30);
+      --sub-border: rgba(255, 255, 255, 0.10);
+      --fg: #f4f4f5;
+      --fg2: #d4d4d8;
+      --muted: #9ca3af;
+      --ok: #34d399;
+      --accent: #60a5fa;
+      --accent-bg: rgba(96, 165, 250, 0.14);
+      --accent-border: rgba(96, 165, 250, 0.35);
+      --btn-bg: rgba(255, 255, 255, 0.07);
+      --btn-hover: rgba(255, 255, 255, 0.14);
+    }
+    :host([data-theme="light"]) {
+      --bg: rgba(5, 150, 105, 0.06);
+      --card: rgba(15, 23, 42, 0.035);
+      --border: rgba(5, 150, 105, 0.30);
+      --sub-border: rgba(15, 23, 42, 0.12);
+      --fg: #18181b;
+      --fg2: #3f3f46;
+      --muted: #71717a;
+      --ok: #059669;
+      --accent: #2563eb;
+      --accent-bg: rgba(37, 99, 235, 0.10);
+      --accent-border: rgba(37, 99, 235, 0.30);
+      --btn-bg: rgba(15, 23, 42, 0.05);
+      --btn-hover: rgba(15, 23, 42, 0.11);
+    }
+    .box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      color: var(--fg);
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+      flex-wrap: wrap;
+    }
+    .hdr-title {
+      font-size: 13px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ok);
+      background: rgba(52, 211, 153, 0.14);
+      border: 1px solid var(--border);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--sub-border);
+      border-radius: 9px;
+      padding: 9px 10px;
+    }
+    .kpi-lbl { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .kpi-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); }
+    .kpi-val.money { color: var(--ok); }
+    .kpi-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .models {
+      background: var(--card);
+      border: 1px solid var(--sub-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .m-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--fg2);
+    }
+    .m-stat { font-variant-numeric: tabular-nums; color: var(--muted); }
+    .acts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-bottom: 7px;
+    }
+    .btn {
+      all: unset;
+      box-sizing: border-box;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-radius: 7px;
+      background: var(--btn-bg);
+      border: 1px solid var(--sub-border);
+      color: var(--fg2);
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--btn-hover); color: var(--fg); border-color: var(--accent-border); }
+    .btn.primary { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent); }
+    .note { font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+  `;
+
+  function handleSettingsCardClick(ev) {
+    const btn = ev.target?.closest?.('[data-saction]');
+    if (!btn) return;
+    ev.stopPropagation();
+    const act = btn.getAttribute('data-saction');
+    if (act === 'open-detail') {
+      state.detailRange = 'today';
+      openDetailModal();
+    } else if (act === 'refresh') {
+      loadConversationUsage({ force: true, silent: false, trigger: 'settings_api_refresh' });
+    } else if (act === 'open-ext') {
+      openSafeExternalUrl(btn.getAttribute('data-url'));
+    } else if (act === 'reset-start') {
+      const nextStart = Number(state.prefs.apiBillingStartMs || 0) > 0 ? 0 : Date.now();
+      updatePrefs({ apiBillingStartMs: nextStart });
+      loadConversationUsage({ force: true, silent: true, trigger: 'settings_api_reset_start' });
+    }
+  }
+
+  function syncSettingsApiUsageCard() {
+    if (!document.body) return;
+    const anchor = findSettingsApiKeyCardContainer();
+    const existing = document.getElementById(SETTINGS_API_HOST_ID);
+    const shouldShow = Boolean(anchor) && isApiKeyDisplayActive();
+
+    if (!shouldShow) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    let cardHost = existing;
+    if (!cardHost) {
+      cardHost = document.createElement('div');
+      cardHost.id = SETTINGS_API_HOST_ID;
+      cardHost.setAttribute('data-agy-quota-settings-card', '1');
+      const sr = cardHost.attachShadow({ mode: 'open' });
+      const styleEl = document.createElement('style');
+      styleEl.textContent = SETTINGS_CARD_STYLES;
+      const rootDiv = document.createElement('div');
+      rootDiv.className = 'box';
+      rootDiv.addEventListener('click', handleSettingsCardClick);
+      sr.appendChild(styleEl);
+      sr.appendChild(rootDiv);
+    }
+
+    if (cardHost.previousElementSibling !== anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(cardHost, anchor.nextSibling);
+    }
+
+    const theme = state.isLightTheme ? 'light' : 'dark';
+    if (cardHost.getAttribute('data-theme') !== theme) {
+      cardHost.setAttribute('data-theme', theme);
+    }
+
+    const rootDiv = cardHost.shadowRoot && cardHost.shadowRoot.querySelector('.box');
+    if (!rootDiv) return;
+
+    const apiSum = computeLocalApiUsageSummary();
+    const periodBucket = apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth;
+    const periodLabel = apiSum.hasCustomStart
+      ? `自 ${fmtDateTimeShort(apiSum.sinceStartMs)} 起`
+      : '本月累計估算';
+    const hitPct = Math.round((apiSum.today.cacheHitRate || periodBucket.cacheHitRate || 0) * 100);
+    const topModels = (apiSum.today.topModels && apiSum.today.topModels.length > 0)
+      ? apiSum.today.topModels
+      : (periodBucket.topModels || []);
+    const topScope = (apiSum.today.topModels && apiSum.today.topModels.length > 0) ? '今日' : '累計';
+
+    rootDiv.innerHTML = `
+      <div class="hdr">
+        <span class="hdr-title">🔑 Gemini API 金鑰即時用量（本機零耗費統計）</span>
+        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.0')}</span>
+      </div>
+      ${apiSum.ready ? `
+        <div class="grid">
+          <div class="kpi">
+            <div class="kpi-lbl">今日估算費用</div>
+            <div class="kpi-val money">${escHtml(fmtUsd(apiSum.today.costUsd))}</div>
+            <div class="kpi-sub">約 ${escHtml(fmtTwd(apiSum.today.costTwd))}</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-lbl">今日消耗 Token</div>
+            <div class="kpi-val">${escHtml(fmtTokens(apiSum.today.totalTokens))}</div>
+            <div class="kpi-sub">${apiSum.today.calls} 次呼叫 · ${apiSum.today.conversationCount} 對話</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-lbl">${escHtml(periodLabel)}</div>
+            <div class="kpi-val">${escHtml(fmtUsd(periodBucket.costUsd))}</div>
+            <div class="kpi-sub">約 ${escHtml(fmtTwd(periodBucket.costTwd))} · ${escHtml(fmtTokens(periodBucket.totalTokens))}</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-lbl">快取命中率</div>
+            <div class="kpi-val">${hitPct}%</div>
+            <div class="kpi-sub">本月共 ${apiSum.thisMonth.calls} 次 API 呼叫</div>
+          </div>
+        </div>
+        ${topModels.length > 0 ? `
+          <div class="models">
+            ${topModels.slice(0, 4).map(m => `
+              <div class="m-row">
+                <span>${escHtml(m.model)}（${topScope}）</span>
+                <span class="m-stat">${m.calls} 次 · ${fmtTokens(m.totalTokens)} Token · ${fmtUsd(m.costUsd)}（${fmtTwd(m.costTwd)}）</span>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      ` : '<div class="note" style="margin-bottom:8px;">正在背景唯讀彙整本機對話 Token 紀錄，請稍候或點下方「立即刷新」...</div>'}
+      <div class="acts">
+        <button type="button" class="btn primary" data-saction="open-detail">📊 開啟詳細對話費用</button>
+        <button type="button" class="btn" data-saction="refresh">↻ 立即刷新統計</button>
+        <button type="button" class="btn" data-saction="reset-start">${apiSum.hasCustomStart ? '↺ 恢復以本月 1 日起算' : '⏱ 以現在為計費起算點'}</button>
+        <button type="button" class="btn" data-saction="open-ext" data-url="${AI_STUDIO_USAGE_URL}">🌐 AI Studio 用量頁</button>
+        <button type="button" class="btn" data-saction="open-ext" data-url="${GCP_BILLING_URL}">💳 GCP 帳單報表</button>
+      </div>
+      <div class="note">※ 費用係由本機對話資料庫（gen_metadata）之輸入／快取／輸出 Token 數與公開 API 參考費率即時估算（純唯讀・零額度消耗）；實際扣款金額請以 Google Cloud 帳單為準。</div>
     `;
   }
 
@@ -2851,6 +3735,15 @@
     const action = btn.getAttribute('data-action');
     if (action === 'open-detail') {
       openDetailModal();
+    } else if (action === 'open-detail-today') {
+      state.detailRange = 'today';
+      openDetailModal();
+    } else if (action === 'open-ext') {
+      openSafeExternalUrl(btn.getAttribute('data-url'));
+    } else if (action === 'api-reset-start') {
+      const nextStart = Number(state.prefs.apiBillingStartMs || 0) > 0 ? 0 : Date.now();
+      updatePrefs({ apiBillingStartMs: nextStart });
+      loadConversationUsage({ force: true, silent: true, trigger: 'panel_api_reset_start' });
     } else if (action === 'refresh') {
       refreshSnapshot({ force: true, trigger: 'manual' });
       loadConversationUsage({ force: false, silent: true, trigger: 'manual_panel_refresh' });
@@ -2865,7 +3758,7 @@
         updatePrefs({ preSendAdvice: rawVal !== 'off' });
       } else if (key === 'autoRefreshMinutes') {
         updatePrefs({ autoRefreshMinutes: Number(rawVal) });
-      } else if (key === 'displayMode' || key === 'windowMode') {
+      } else if (key === 'displayMode' || key === 'windowMode' || key === 'apiKeyMode' || key === 'apiBadgeMetric') {
         updatePrefs({ [key]: rawVal });
       }
     }
@@ -2913,6 +3806,7 @@
   function renderAll() {
     ensureDomCreated();
     renderBadge();
+    syncSettingsApiUsageCard();
     if (state.panelOpen) {
       positionPanel();
       renderPanel();
@@ -2923,12 +3817,46 @@
   // 8. 啟動生命週期與事件清理
   // ============================================================================
   function bindGlobalListeners() {
+    let byokDomTimer = null;
+    const scheduleByokDomCheck = (delayMs = 220) => {
+      if (byokDomTimer) clearTimeout(byokDomTimer);
+      byokDomTimer = setTimeout(() => {
+        byokDomTimer = null;
+        const prev = state.apiKeyLiveDetected;
+        detectByokApiKeyStateFromDom();
+        syncSettingsApiUsageCard();
+        if (prev !== state.apiKeyLiveDetected) renderBadge();
+      }, delayMs);
+    };
+
     document.addEventListener('click', ev => {
-      if (!state.panelOpen) return;
       const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
-      if (path.includes(hostEl) || path.includes(popoverHost)) return;
-      togglePanel(false);
+      const insideSelf = path.includes(hostEl) || path.includes(popoverHost);
+      if (state.panelOpen && !insideSelf) {
+        togglePanel(false);
+      }
+      if (!insideSelf) {
+        scheduleByokDomCheck(180);
+      }
     }, true);
+
+    // 鍵盤切換選單／設定頁或 DOM 動態掛載彈窗時也能自動偵測 BYOK 金鑰狀態
+    if (document.body && typeof MutationObserver === 'function') {
+      let mutQueued = false;
+      const byokObserver = new MutationObserver(() => {
+        if ((state.prefs.apiKeyMode || 'auto') !== 'auto') return;
+        if (mutQueued) return;
+        mutQueued = true;
+        setTimeout(() => {
+          mutQueued = false;
+          const prev = state.apiKeyLiveDetected;
+          detectByokApiKeyStateFromDom();
+          syncSettingsApiUsageCard();
+          if (prev !== state.apiKeyLiveDetected) renderBadge();
+        }, 700);
+      });
+      byokObserver.observe(document.body, { childList: true, subtree: true });
+    }
 
     document.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') {
@@ -2985,6 +3913,7 @@
         mountHostToToolbar();
       }
       renderBadge();
+      syncSettingsApiUsageCard();
       if (state.panelOpen) renderPanel();
       notifyMainTurnActivity('active');
     }, 5000);

@@ -1,5 +1,26 @@
 # Changelog
 
+## `v1.8.1` — 2026-12-18
+### Fixed
+- **修復「API 金鑰用量顯示」設為「自動 (`auto`)」時未自動切換為 API 模式之問題（`src/quota-monitor-renderer.js`）**：
+  - 擴充 `detectByokApiKeyStateFromDom()` 與 `findSettingsApiKeyCardContainer()` 偵測條件，全面涵蓋 Antigravity `v2.41.1` 實機詞條（`Gemini 平台 API` / `Gemini platform API`、`僅依實際使用的 Token 付費`、`已儲存 Gemini API 金鑰`、`管理 API 金鑰`、`顯示／隱藏／刪除 API 金鑰`、`AIza...` 遮罩與輸入框），並放寬彈窗文字長度上限與新增對話框模型按鈕／`MutationObserver` 主動偵測；僅在設定頁明確顯示「尚未新增 Google AI Studio 金鑰」且輸入框全空時才判定為未啟用，避免誤判洗掉 `apiKeyDetected`。
+  - 新增「Gemini 訂閱池全數 0% 耗盡＋仍使用 Gemini 模型送出」被動自動推論機制：處於 `auto` 模式且所有 Gemini 訂閱配額池皆為 `0%` 卻送出 Gemini 對話時，自動啟用 BYOK API 用量顯示並持久化 `apiKeyDetected: true`。
+- **修復使用個人 Gemini API 金鑰（BYOK）時送出前智慧模型建議未彈出之問題（`src/model-advisor.js`、`src/quota-monitor-renderer.js`）**：
+  - 放寬 `detectActiveModelSpecFromDom()` 模型名稱後備解析，新增支援 `Gemini 2.x / 3.x / 4.x Pro / Flash / Flash-Lite / Ultra` 與 `GPT-OSS`；`runDomPreSendCheck()` 改為退回 `state.activeModelHint` / `detectActiveModelFromDom()`，且不再因 `liveModels` 暫時為空而靜默略過。
+  - `analyzePreSendRecommendation()` 支援 `apiMode: true`：API 按量計費模式下忽略訂閱配額池 `0%` 耗盡過濾（`ignoreQuota`），不因 Gemini 訂閱額度用盡而無法推薦 `Neon` / `Hydrogen` / `Carbon`，並略過訂閱跨池分流與「配額即將用盡」警告，改以 API 省費／品質升檔標籤呈現。
+  - 補齊 `Tier >= 3` 且思考強度為 `Medium` / `Standard`（含未顯示強度後綴之 API 模型）於輕量任務時的省費降檔建議分支。
+
+## `v1.8.0` — 2026-12-17
+### Added
+- **Gemini API 金鑰（BYOK）即時用量與估算費用整合（零配額消耗）**：
+  - 升級 `src/conversation-usage.js`：新增純函式 `summarizeApiKeyUsage()` 與 `isGeminiApiModelLabel()`，專為個人 Gemini API 金鑰模式精準統計 Gemini 系列模型的 **今日／本月／自訂起算日起** Token 消耗、呼叫次數、快取命中率、主力模型拆解與估算費用（USD / TWD），自動隨 `aggregateUsageReport()` 輸出。
+  - 升級 `src/quota-monitor-main.js` 與 `src/installer.js`：新增偏好設定 `apiKeyMode`（`auto` / `on` / `off`）、`apiBadgeMetric`（`today_cost` / `month_cost` / `today_tokens`）、`apiKeyDetected` 與 `apiBillingStartMs`；新增白名單保護之 `agy-quota-bar:open-external` IPC（僅允許直開 `https://aistudio.google.com/` 與 `https://console.cloud.google.com/`）。
+  - 升級 `src/quota-monitor-renderer.js` 三大介面：
+    1. **右上角工具列膠囊**：自動偵測宿主「正使用你的 Gemini API 金鑰」或設定頁「Gemini API 金鑰 • 執行中」狀態（並持久化記憶），免釘選時自動切換顯示 **`🔑 API $X.XX 今日`**（支援切換今日費用／本月費用／今日 Token，詳細模式附台幣與 Token 數）。
+    2. **下拉監控面板**：頂部新增專屬 **「🔑 Gemini API 金鑰用量」卡片**（三欄 KPI：今日估算／本月累計或自起算日起／目前對話，附主力模型明細、`📊 各對話明細`、`🌐 AI Studio`、`💳 GCP 帳單` 與 `⏱ 從現在起算` 快捷按鈕），並於設定區提供 `API 金鑰用量顯示` 與 `API 膠囊指標` 切換。
+    3. **「設定 > 模型與用量」原生頁面內嵌卡片**：自動在「Gemini API 金鑰 • 執行中」區塊正下方以 Shadow DOM 隔離嵌入即時用量卡片，直接顯示今日估算費用、今日 Token、本月／自起算累計、快取命中率與主力模型明細，並附一鍵開啟 AI Studio／GCP 帳單按鈕。
+- 備份 `v1.7.0` 原檔至 `backups/v1.7.0/`；擴充 `test/quota-monitor.test.js` 至 20 項單元測試，通過 9/9 語法檢查、20/20 單元測試、無頭瀏覽器 BYOK E2E 驗證與 Antigravity `v2.41.1` 隔離乾跑。
+
 ## `v1.7.0` — 2026-12-17
 ### Changed
 - **升級為「雙向智慧模型與思考強度適配建議」（升檔提質／省量降檔／跨模型強項與配額池分流＋多選項一鍵切換）**：

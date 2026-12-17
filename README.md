@@ -2,7 +2,7 @@
 
 > 專為 **Windows 版 Google Antigravity** 打造的 **🚀 雙向智慧模型建議（送出前一鍵選模型）＋ 右上角零配額消耗用量監控 ＋ 完整台灣繁體中文化一鍵修復工具**
 
-![Version](https://img.shields.io/badge/version-v1.7.0-emerald)
+![Version](https://img.shields.io/badge/version-v1.8.1-emerald)
 ![Highlight](https://img.shields.io/badge/Smart%20Model%20Advisor-升檔%20%2F%20降檔%20%2F%20跨模型一鍵切換-8b5cf6)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen)
@@ -172,7 +172,7 @@ AntigravityQuotaBar/
 │   └── package-share.ps1          # 乾淨分享包一鍵打包腳本
 ├── l10n/                          # 台灣繁體中文化引擎、字典與動態規則
 ├── assets/                        # 專屬圖示與預覽圖
-├── test/quota-monitor.test.js     # 18 項核心單元測試
+├── test/quota-monitor.test.js     # 21 項核心單元測試
 ├── AI_INSTALL_GUIDE.md            # AI 代理全自動安裝 SOP
 ├── 使用說明書_請先看我.txt         # 繁體中文一般使用者操作手冊
 ├── CHANGELOG.md                   # 完整版本更新歷史
@@ -183,6 +183,8 @@ AntigravityQuotaBar/
 
 ## 📅 更新歷史摘要（詳細內容請見 [CHANGELOG.md](./CHANGELOG.md)）
 
+- **`v1.8.1`**（2026-12-18）：修復個人 Gemini API 金鑰（BYOK）於 `auto` 自動模式下的偵測完整度（全面涵蓋 `Gemini 平台 API`、設定頁已儲存狀態、`MutationObserver` 動態監聽與訂閱池全 `0%` 仍送出 Gemini 對話之自動判定）；修復 API 模式下送出前智慧模型建議（放寬 `Gemini 2.x/3.x/4.x Pro/Flash` 解析、`apiMode` 忽略訂閱 `0%` 耗盡過濾並改以 API 省費標籤呈現，補齊 `Medium`/`Standard` 輕量任務省費降檔建議）。
+- **`v1.8.0`**（2026-12-17）：新增個人 Gemini API 金鑰（BYOK）即時用量與估算費用整合（右上角 `🔑 API $X.XX 今日` 膠囊、下拉面板三欄 KPI 卡片、以及「設定 > 模型與用量」API 金鑰區塊正下方 Shadow DOM 內嵌即時用量卡片，附一鍵開啟 AI Studio／GCP 帳單與自訂起算點）。
 - **`v1.7.0`**（2026-12-17）：升級為「雙向智慧模型適配建議」（支援複雜任務**升檔提質**、例行任務**省量降檔**、前端／程式碼強項與低配額池**跨模型分流**，送出前提供最多 3 個候選選項一鍵切換送出）；「📊 詳細資料」改隨 `1 / 5 / 10 分` 自動同步頻率＋`SQLite mtime` 增量快取於背景靜默預先載入，點開 **0 毫秒秒開免等待**。
 - **`v1.6.0`**（2026-12-16）：詳細資料新增每個對話「模型配額從幾%被扣到幾%」即時追蹤與雙重永久封存（`src/quota-ledger.js`，支援連續合併與跨重置分段）；全面改寫「送出前省量檢查」為 Capture 階段 DOM 攔截＋自動切換宿主原生模型選單後送出（完整相容二進位 Protobuf 與 Antigravity `v2.41.1`）。
 - **`v1.5.0`**（2026-12-16）：新增「送出前省量檢查」；補齊朋友分享包一鍵打包、`點兩下建立桌面捷徑.bat` 與 `AI_INSTALL_GUIDE.md`。

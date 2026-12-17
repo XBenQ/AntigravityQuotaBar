@@ -188,8 +188,11 @@
   /**
    * 挑選「比目前模型更省量」且存在於現行版本的最佳經濟模型（排除已耗盡池）
    */
-  function pickEconomyCandidate(catalog, currentSpec, preferSameVendor = false) {
-    const usable = catalog.filter(c => !c.isOrchestrator && isEntryQuotaHealthy(c, 0.03));
+  function pickEconomyCandidate(catalog, currentSpec, preferSameVendor = false, options = {}) {
+    const ignoreQuota = options.ignoreQuota === true;
+    const usable = ignoreQuota
+      ? catalog.filter(c => !c.isOrchestrator)
+      : catalog.filter(c => !c.isOrchestrator && isEntryQuotaHealthy(c, 0.03));
     const pool = usable.length > 0 ? usable : catalog.filter(c => !c.isOrchestrator);
     if (pool.length === 0) return null;
 
@@ -213,8 +216,11 @@
    */
   function pickPowerCandidates(catalog, currentSpec, options = {}) {
     const preferCrossVendor = options.preferCrossVendor === true;
+    const ignoreQuota = options.ignoreQuota === true;
     const minFraction = typeof options.minFraction === 'number' ? options.minFraction : 0.10;
-    const usable = catalog.filter(c => !c.isOrchestrator && c.spec.tier >= 3 && isEntryQuotaHealthy(c, minFraction));
+    const usable = catalog.filter(
+      c => !c.isOrchestrator && c.spec.tier >= 3 && (ignoreQuota || isEntryQuotaHealthy(c, minFraction))
+    );
     if (usable.length === 0) return [];
 
     // 優先代表性主力：Gemini 4 Neon > Hydrogen/Argon；Claude Sonnet 5.5 / Claude Opus 5.5
@@ -733,19 +739,28 @@
     const currentLabel = String(input.currentLabel || '').trim();
     const liveModels = Array.isArray(input.liveModels) ? input.liveModels : [];
     const conv = input.conversationStats && typeof input.conversationStats === 'object' ? input.conversationStats : null;
+    const apiMode = input.apiMode === true;
 
     const empty = { shouldPrompt: false, status: 'optimal', direction: 'optimal', options: [], reasons: [], currentLabel };
     if (!currentLabel) return { ...empty, skipReason: 'no_current_model' };
 
     const spec = parseModelSpec(currentLabel);
-    const catalog = buildLiveCatalog(liveModels);
+    let catalog = buildLiveCatalog(liveModels);
+    if (catalog.length === 0 && apiMode) {
+      catalog = buildLiveCatalog([{
+        productLabel: spec.baseModel,
+        efforts: ['Low', 'Medium', 'High', 'XHigh'],
+        remainingFraction: null
+      }]);
+    }
     if (catalog.length === 0) return { ...empty, skipReason: 'no_live_catalog' };
     if (spec.family === 'orchestrator') return { ...empty, skipReason: 'orchestrator' };
 
     const liveSelf = findLiveMatchForCurrent(catalog, spec);
-    const remainingFraction = Number.isFinite(Number(input.remainingFraction)) && input.remainingFraction !== null
+    const rawRemainingFraction = Number.isFinite(Number(input.remainingFraction)) && input.remainingFraction !== null
       ? Number(input.remainingFraction)
       : (liveSelf && liveSelf.remainingFraction !== null ? liveSelf.remainingFraction : null);
+    const remainingFraction = apiMode ? null : rawRemainingFraction;
 
     const charCount = promptText.length;
     const lineCount = promptText ? promptText.split(/\r?\n/).length : 0;
@@ -766,10 +781,10 @@
     const lowQuota = remainingFraction !== null && remainingFraction <= 0.2;
     const veryLowQuota = remainingFraction !== null && remainingFraction <= 0.08;
 
-    const economy = pickEconomyCandidate(catalog, spec, false);
+    const economy = pickEconomyCandidate(catalog, spec, false, { ignoreQuota: apiMode });
     const hasDistinctEconomy = Boolean(economy && economy.baseKey !== (liveSelf?.baseKey || spec.baseKey));
     const selfEntry = liveSelf || catalog.find(c => !c.isOrchestrator) || null;
-    const orchestratorEntry = catalog.find(c => c.isOrchestrator && isEntryQuotaHealthy(c, 0.12)) || null;
+    const orchestratorEntry = catalog.find(c => c.isOrchestrator && (apiMode || isEntryQuotaHealthy(c, 0.12))) || null;
 
     const reasons = [];
     let status = 'optimal';
@@ -797,12 +812,14 @@
         preferSameVendorFirst: true,
         preferFrontendCraft: isFrontendCraftHint,
         extremeDepth: extremeDepthTask,
+        ignoreQuota: apiMode,
         minFraction: 0.10
       });
       const powerCrossFirst = pickPowerCandidates(catalog, spec, {
         preferCrossVendor: true,
         preferFrontendCraft: isFrontendCraftHint,
         extremeDepth: extremeDepthTask,
+        ignoreQuota: apiMode,
         minFraction: 0.10
       });
 
@@ -904,9 +921,9 @@
     }
 
     // ========================================================================
-    // 情境 B：跨池配額分流建議（目前模型配額 <= 15% 吃緊，且另一配額池 >= 45% 充裕）
+    // 情境 B：跨池配額分流建議（目前模型配額 <= 15% 吃緊，且另一配額池 >= 45% 充裕；API 按量計費模式略過）
     // ========================================================================
-    if (status === 'optimal' && !isTrivial && remainingFraction !== null && remainingFraction <= 0.15) {
+    if (!apiMode && status === 'optimal' && !isTrivial && remainingFraction !== null && remainingFraction <= 0.15) {
       const healthyCrossPool = catalog
         .filter(c => !c.isOrchestrator && c.spec.vendor !== spec.vendor && c.spec.tier >= (heavyTask ? 3 : 2) && c.remainingFraction !== null && c.remainingFraction >= 0.45)
         .sort((a, b) => (b.remainingFraction - a.remainingFraction) || (Math.abs(a.spec.tier - spec.tier) - Math.abs(b.spec.tier - spec.tier)));
@@ -958,8 +975,8 @@
             rawOptionSpecs.push({
               entry: econEntry,
               effort: recEffort,
-              tag: '最省額度首選',
-              reasonShort: '輕快回應、大幅節省 5h / 7d 配額'
+              tag: apiMode ? 'API 省費首選' : '最省額度首選',
+              reasonShort: apiMode ? '輕快回應、大幅節省 API Token 費用' : '輕快回應、大幅節省 5h / 7d 配額'
             });
             rawOptionSpecs.push({
               entry: selfEntry,
@@ -973,7 +990,7 @@
             rawOptionSpecs.push({
               entry: selfEntry,
               effort: recEffort,
-              tag: '推薦降檔省量',
+              tag: apiMode ? '推薦降檔省費' : '推薦降檔省量',
               reasonShort: '輕量需求無須高階深度思考'
             });
           }
@@ -982,7 +999,35 @@
               ? `這次只是「${promptText.slice(0, 20)}」之類的簡短指示，不需要 ${formatSpec(spec.baseModel, spec.effort)} 的深度思考。`
               : `這次提示僅約 ${charCount} 字、屬輕量需求，使用 ${formatSpec(spec.baseModel, spec.effort)} 有點大材小用。`
           );
-          reasons.push(`改用 ${formatSpec(recModel, recEffort)} 回應更快，並能把高檔思考額度留給真正困難的任務。`);
+          reasons.push(
+            apiMode
+              ? `改用 ${formatSpec(recModel, recEffort)} 回應更快，並能明顯降低單次 API Token 費用。`
+              : `改用 ${formatSpec(recModel, recEffort)} 回應更快，並能把高檔思考額度留給真正困難的任務。`
+          );
+        } else if (lightTask && !heavyTask && spec.effortRank <= 2 && hasDistinctEconomy) {
+          direction = 'downgrade';
+          status = isTrivial ? 'high_saving' : 'medium_saving';
+          recModel = economy.label;
+          recEffort = isTrivial ? econLow : econMed;
+          rawOptionSpecs.push({
+            entry: economy,
+            effort: recEffort,
+            tag: apiMode ? 'API 省費首選' : '輕快省量首選',
+            reasonShort: apiMode ? '輕量任務改用輕快模型大幅省費' : '保留高階額度給架構／除錯任務'
+          });
+          if (spec.effort !== 'Low' && selfLow !== spec.effort) {
+            rawOptionSpecs.push({
+              entry: selfEntry,
+              effort: selfLow,
+              tag: '同模型降為低思考',
+              reasonShort: '維持原模型並減少思考消耗'
+            });
+          }
+          reasons.push(
+            isTrivial
+              ? `這次只是「${promptText.slice(0, 20)}」之類的簡短指示，改用輕快模型即可立即回應。`
+              : `這次提示僅約 ${charCount} 字、屬輕量需求，改用 ${formatSpec(recModel, recEffort)} 更經濟快速。`
+          );
         } else if (spec.effort === 'XHigh' && !heavyTask) {
           direction = 'downgrade';
           status = 'medium_saving';
@@ -1093,11 +1138,15 @@
     let badgeLabel = '';
     if (shouldPrompt) {
       if (direction === 'upgrade') {
-        badgeLabel = '品質升檔建議 · 複雜任務適配';
+        badgeLabel = apiMode ? 'API 品質升檔建議 · 複雜任務適配' : '品質升檔建議 · 複雜任務適配';
       } else if (direction === 'cross_model') {
-        badgeLabel = lowQuota ? `配額分流建議 · 目前僅剩 ${Math.round(remainingFraction * 100)}%` : '模型適配建議 · 任務強項匹配';
+        badgeLabel = (!apiMode && lowQuota)
+          ? `配額分流建議 · 目前僅剩 ${Math.round(remainingFraction * 100)}%`
+          : (apiMode ? 'API 模型適配建議 · 任務強項匹配' : '模型適配建議 · 任務強項匹配');
       } else {
-        const sevText = veryLowQuota ? '配額即將用盡' : (lowQuota ? '配額偏低' : '省量降檔建議');
+        const sevText = apiMode
+          ? 'API 省費降檔建議'
+          : (veryLowQuota ? '配額即將用盡' : (lowQuota ? '配額偏低' : '省量降檔建議'));
         badgeLabel = `${sevText} · 預估可省約 ${savingPct}%`;
       }
     }

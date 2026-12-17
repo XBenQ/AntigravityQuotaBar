@@ -20,11 +20,16 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const TOOL_VERSION = '1.7.0';
+const TOOL_VERSION = '1.8.0';
 const CACHE_TTL_MS = 15000;
 const USAGE_CACHE_TTL_MS = 20000;
 const MANUAL_COOLDOWN_MS = 3000;
 const RPC_TIMEOUT_MS = 10000;
+
+const ALLOWED_EXTERNAL_URL_PREFIXES = [
+  'https://aistudio.google.com/',
+  'https://console.cloud.google.com/'
+];
 
 const DEFAULT_PREFS = Object.freeze({
   autoRefreshMinutes: 5,       // 0 = 僅手動與被動監聽, 1 / 5 / 10 = 低頻唯讀同步
@@ -33,7 +38,11 @@ const DEFAULT_PREFS = Object.freeze({
   windowMode: 'auto',          // 'auto' | '5h' | 'weekly' | 'both'
   pinnedPoolKey: 'auto',       // 'auto' | 'tightest' | <poolKey>
   detailRange: 'all',          // 'today' | '7d' | '30d' | 'all'
-  preSendAdvice: true          // 送出前省量檢查：太浪費時先建議改用模型
+  preSendAdvice: true,         // 送出前智慧模型建議（可開關）
+  apiKeyMode: 'auto',          // 'auto' | 'on' | 'off'（Gemini API 金鑰 BYOK 用量顯示模式）
+  apiBadgeMetric: 'today_cost', // 'today_cost' | 'month_cost' | 'today_tokens'
+  apiKeyDetected: false,       // 是否已於宿主介面自動偵測到 Gemini API 金鑰執行中
+  apiBillingStartMs: 0         // 使用者自訂 API 計費起算時間戳（0 表示本月 1 日起）
 });
 
 let ipcRegistered = false;
@@ -247,6 +256,13 @@ function sanitizePrefs(raw = {}) {
     : 'auto';
   const validDetailRanges = new Set(['today', '7d', '30d', 'all']);
   const detailRange = validDetailRanges.has(src.detailRange) ? src.detailRange : DEFAULT_PREFS.detailRange;
+  const validApiKeyModes = new Set(['auto', 'on', 'off']);
+  const apiKeyMode = validApiKeyModes.has(src.apiKeyMode) ? src.apiKeyMode : DEFAULT_PREFS.apiKeyMode;
+  const validApiMetrics = new Set(['today_cost', 'month_cost', 'today_tokens']);
+  const apiBadgeMetric = validApiMetrics.has(src.apiBadgeMetric) ? src.apiBadgeMetric : DEFAULT_PREFS.apiBadgeMetric;
+  const apiKeyDetected = src.apiKeyDetected === true;
+  const rawStart = Number(src.apiBillingStartMs);
+  const apiBillingStartMs = Number.isFinite(rawStart) && rawStart > 0 ? Math.floor(rawStart) : 0;
 
   return {
     autoRefreshMinutes: validIntervals.has(intervalNum) ? intervalNum : DEFAULT_PREFS.autoRefreshMinutes,
@@ -255,7 +271,11 @@ function sanitizePrefs(raw = {}) {
     windowMode,
     pinnedPoolKey,
     detailRange,
-    preSendAdvice: src.preSendAdvice !== false
+    preSendAdvice: src.preSendAdvice !== false,
+    apiKeyMode,
+    apiBadgeMetric,
+    apiKeyDetected,
+    apiBillingStartMs
   };
 }
 
@@ -432,13 +452,15 @@ async function fetchConversationUsage(options = {}) {
       ? path.join(os.homedir(), '.gemini', 'antigravity')
       : null;
 
+    const prefsNow = loadPrefs();
     const report = await collector.collectConversationUsageReport({
       callRpc,
       stateDir: options.stateDir !== undefined ? options.stateDir : getStateDir(),
       antigravityDataDir: options.antigravityDataDir !== undefined ? options.antigravityDataDir : defaultAgyDataDir,
       force,
       limit: options.limit,
-      nowMs: options.nowMs
+      nowMs: options.nowMs,
+      apiBillingStartMs: options.apiBillingStartMs !== undefined ? options.apiBillingStartMs : prefsNow.apiBillingStartMs
     });
 
     if (useMemCache && report && report.ok) {
@@ -665,6 +687,23 @@ function ensureIpcRegistered() {
       return recordTurnActivity(info || {});
     } catch {
       return { ok: false };
+    }
+  });
+
+  ipcMain.handle('agy-quota-bar:open-external', async (_event, opts) => {
+    try {
+      const url = typeof opts?.url === 'string' ? opts.url.trim() : '';
+      const allowed = ALLOWED_EXTERNAL_URL_PREFIXES.some(prefix => url.startsWith(prefix));
+      if (!allowed) {
+        return { ok: false, error: '不允許開啟此外部網址' };
+      }
+      if (electron?.shell && typeof electron.shell.openExternal === 'function') {
+        await electron.shell.openExternal(url);
+        return { ok: true };
+      }
+      return { ok: false, error: '無法取得系統瀏覽器介面' };
+    } catch (err) {
+      return { ok: false, error: err?.message || '開啟外部網頁失敗' };
     }
   });
 }

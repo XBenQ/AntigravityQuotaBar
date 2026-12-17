@@ -1085,3 +1085,188 @@ test('詳細資料背景預載與增量快取 (v1.7.0)：SQLite mtime 未變動�
     fs.rmSync(tmpState, { recursive: true, force: true });
   }
 });
+
+test('v1.8.0 summarizeApiKeyUsage：僅統計 Gemini 系列模型並正確切分今日／本月／自訂起算點', () => {
+  const nowMs = new Date(2026, 11, 17, 23, 30, 0).getTime(); // 2026-12-17 23:30 本地時間
+  const todayTs = new Date(2026, 11, 17, 14, 0, 0).getTime();
+  const earlierThisMonthTs = new Date(2026, 11, 5, 10, 0, 0).getTime();
+  const lastMonthTs = new Date(2026, 10, 20, 10, 0, 0).getTime();
+  const customStartMs = new Date(2026, 11, 10, 0, 0, 0).getTime();
+
+  const conversations = [
+    {
+      cascadeId: 'conv-today',
+      title: '今日 BYOK 對話',
+      lastModifiedMs: todayTs,
+      createdMs: todayTs,
+      calls: 4,
+      inputTokens: 50000,
+      cacheReadTokens: 100000,
+      outputTokens: 3000,
+      thinkingTokens: 1000,
+      totalTokens: 153000,
+      costUsd: 0.25,
+      byModel: [
+        {
+          model: 'Gemini 4 Neon (Medium)',
+          calls: 3,
+          inputTokens: 40000,
+          cacheReadTokens: 100000,
+          outputTokens: 2000,
+          thinkingTokens: 1000,
+          totalTokens: 142000,
+          costUsd: 0.12
+        },
+        {
+          model: 'Claude Sonnet 5.5 (High)',
+          calls: 1,
+          inputTokens: 10000,
+          cacheReadTokens: 0,
+          outputTokens: 1000,
+          thinkingTokens: 0,
+          totalTokens: 11000,
+          costUsd: 0.13
+        }
+      ]
+    },
+    {
+      cascadeId: 'conv-month',
+      title: '本月初 Gemini 對話',
+      lastModifiedMs: earlierThisMonthTs,
+      createdMs: earlierThisMonthTs,
+      calls: 2,
+      inputTokens: 20000,
+      cacheReadTokens: 0,
+      outputTokens: 1000,
+      thinkingTokens: 0,
+      totalTokens: 21000,
+      costUsd: 0.05,
+      byModel: [
+        {
+          model: 'Gemini 4 Carbon (Low)',
+          calls: 2,
+          inputTokens: 20000,
+          cacheReadTokens: 0,
+          outputTokens: 1000,
+          thinkingTokens: 0,
+          totalTokens: 21000,
+          costUsd: 0.05
+        }
+      ]
+    },
+    {
+      cascadeId: 'conv-last-month',
+      title: '上月對話',
+      lastModifiedMs: lastMonthTs,
+      createdMs: lastMonthTs,
+      calls: 5,
+      inputTokens: 100000,
+      cacheReadTokens: 0,
+      outputTokens: 5000,
+      thinkingTokens: 0,
+      totalTokens: 105000,
+      costUsd: 0.5,
+      byModel: [
+        {
+          model: 'Gemini 3.8 Flash',
+          calls: 5,
+          inputTokens: 100000,
+          cacheReadTokens: 0,
+          outputTokens: 5000,
+          thinkingTokens: 0,
+          totalTokens: 105000,
+          costUsd: 0.5
+        }
+      ]
+    }
+  ];
+
+  const report = usage.aggregateUsageReport(conversations, {
+    nowMs,
+    apiBillingStartMs: customStartMs
+  });
+  assert.ok(report.apiUsage, 'aggregateUsageReport 應包含 apiUsage 摘要');
+  // 今日只算 Gemini 4 Neon（排除 Claude Sonnet）
+  assert.equal(report.apiUsage.today.calls, 3);
+  assert.equal(report.apiUsage.today.totalTokens, 142000);
+  assert.equal(report.apiUsage.today.costUsd, 0.12);
+  assert.equal(report.apiUsage.today.conversationCount, 1);
+  // 本月合計 = 今日 Gemini + 12/05 Gemini（排除 11/20 上月與 Claude）
+  assert.equal(report.apiUsage.thisMonth.calls, 5);
+  assert.equal(report.apiUsage.thisMonth.totalTokens, 163000);
+  assert.equal(report.apiUsage.thisMonth.costUsd, 0.17);
+  // 自訂起算點 12/10 -> 僅計入今日（排除 12/05）
+  assert.equal(report.apiUsage.hasCustomStart, true);
+  assert.equal(report.apiUsage.sinceStart.calls, 3);
+  assert.equal(report.apiUsage.sinceStart.costUsd, 0.12);
+});
+
+test('v1.8.0 sanitizePrefs：正確驗證 API 金鑰偏好鍵值並防呆', () => {
+  const clean = monitorMain.sanitizePrefs({
+    apiKeyMode: 'on',
+    apiBadgeMetric: 'month_cost',
+    apiKeyDetected: true,
+    apiBillingStartMs: 1797520000000
+  });
+  assert.equal(clean.apiKeyMode, 'on');
+  assert.equal(clean.apiBadgeMetric, 'month_cost');
+  assert.equal(clean.apiKeyDetected, true);
+  assert.equal(clean.apiBillingStartMs, 1797520000000);
+
+  const fallback = monitorMain.sanitizePrefs({
+    apiKeyMode: 'invalid',
+    apiBadgeMetric: 'unknown',
+    apiKeyDetected: 'yes',
+    apiBillingStartMs: -123
+  });
+  assert.equal(fallback.apiKeyMode, 'auto');
+  assert.equal(fallback.apiBadgeMetric, 'today_cost');
+  assert.equal(fallback.apiKeyDetected, false);
+  assert.equal(fallback.apiBillingStartMs, 0);
+});
+
+test('v1.8.1 apiMode 智慧模型建議：訂閱配額歸零仍正常給出升檔／省費建議，且 Tier>=3 Medium/Standard 輕量任務也會觸發省費建議', () => {
+  const exhaustedGeminiModels = [
+    { productLabel: 'Gemini 4 Neon', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Gemini 4 Carbon', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Gemini 4 Hydrogen', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Claude Sonnet 5.5', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0.90, noPermission: false }
+  ];
+
+  // 1. API 模式下即使 Gemini 訂閱池 0%，輕量模型處理重構除錯仍應建議升檔至 Neon (High)
+  const apiUp = advisor.analyzePreSendRecommendation({
+    promptText: '請診斷這個系統架構的 race condition 根因並重構模組：\nTypeError: Cannot read properties of undefined\n    at Pool.run (app.js:42:10)',
+    currentLabel: 'Gemini 4 Carbon (Low)',
+    liveModels: exhaustedGeminiModels,
+    remainingFraction: 0,
+    apiMode: true
+  });
+  assert.equal(apiUp.shouldPrompt, true);
+  assert.equal(apiUp.direction, 'upgrade');
+  assert.equal(apiUp.options[0].baseModel, 'Gemini 4 Neon');
+  assert.ok(apiUp.badgeLabel.includes('API'));
+
+  // 2. API 模式下在 Gemini 4 Neon (Medium) 或未標強度 (Standard) 送出輕量指示 -> 應建議切至 Carbon 省費，且不顯示配額即將用盡
+  const apiDownMed = advisor.analyzePreSendRecommendation({
+    promptText: '幫我把這句翻成中文',
+    currentLabel: 'Gemini 4 Neon (Medium)',
+    liveModels: exhaustedGeminiModels,
+    remainingFraction: 0,
+    apiMode: true
+  });
+  assert.equal(apiDownMed.shouldPrompt, true);
+  assert.equal(apiDownMed.direction, 'downgrade');
+  assert.equal(apiDownMed.recommendedBaseModel, 'Gemini 4 Carbon');
+  assert.ok(!apiDownMed.badgeLabel.includes('配額即將用盡'));
+  assert.ok(apiDownMed.badgeLabel.includes('API 省費降檔建議'));
+
+  // 3. 即使 liveModels 暫時為空，仍能解析目前模型給出建議不靜默略過
+  const noCatalogDown = advisor.analyzePreSendRecommendation({
+    promptText: '謝謝',
+    currentLabel: 'Gemini 4 Neon (XHigh)',
+    liveModels: [],
+    apiMode: true
+  });
+  assert.equal(noCatalogDown.shouldPrompt, true);
+  assert.equal(noCatalogDown.direction, 'downgrade');
+});

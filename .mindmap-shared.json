@@ -1,0 +1,45 @@
+{
+  "version": "1.0",
+  "memories": [
+    {
+      "category": "architecture",
+      "content": "v1.7.0 升級為雙向多選項模型建議（model-advisor.js 支援 upgrade/cross_model/downgrade 最多 3 個現行可用且非 0% 耗盡候選方案，renderer 點選任一方案即透過 switchHostModelViaDom 自動切換並送出）；詳細資料改隨啟動、回合完成與 autoRefreshMinutes (1/5/10分) 於背景靜默預載，搭配 usage-recovery.js 的 dbMtimeMs 增量跳過與 quota-monitor-main.js 的 20s 記憶體快取達成 0ms 秒開且 0 模型配額消耗。",
+      "tags": [
+        "v1.7.0",
+        "model-advisor",
+        "preload",
+        "sqlite-mtime"
+      ],
+      "relatedFiles": [
+        "src/model-advisor.js",
+        "src/usage-recovery.js",
+        "src/conversation-usage.js",
+        "src/quota-monitor-main.js",
+        "src/quota-monitor-renderer.js"
+      ],
+      "importance": 0.8512632380676701
+    },
+    {
+      "category": "context",
+      "content": "v1.8.0 已於 2026-12-17 23:52 實機套用至 Antigravity v2.41.1（app.asar SHA-256: d814b50a03f5e9fa...，永久封存 235 對話 / 2.27B Token，9/9 語法、20/20 測試全過）。新增個人 Gemini API 金鑰（BYOK）即時用量與 USD/TWD 估算費用整合（conversation-usage.js summarizeApiKeyUsage、quota-monitor-main.js open-external 白名單 IPC、renderer 右上角 🔑 API 膠囊＋下拉面板卡片＋設定頁 Shadow DOM 內嵌卡片）。README.md、使用說明書_請先看我.txt 與公開 GitHub（XBenQ/AntigravityQuotaBar main Commit 497b41ab / v1.7.0 Release）尚在 v1.7.0，待實機體驗確認後再同步發佈 v1.8.0。",
+      "tags": [
+        "v1.8.0",
+        "BYOK",
+        "checkpoint",
+        "github-sync"
+      ],
+      "relatedFiles": [
+        "PROJECT_HISTORY.md",
+        "src/conversation-usage.js",
+        "src/quota-monitor-main.js",
+        "src/quota-monitor-renderer.js",
+        "src/installer.js"
+      ],
+      "importance": 0.9
+    }
+  ],
+  "decisions": [],
+  "rules": [],
+  "_updatedAt": "2026-12-17T16:18:38.696Z",
+  "_checksum": "16916b06d339815c"
+}

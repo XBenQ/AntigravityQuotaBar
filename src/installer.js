@@ -25,7 +25,7 @@ const L10N_DIR = path.join(PROJECT_ROOT, 'l10n');
 const PROJECT_BACKUPS_DIR = path.join(PROJECT_ROOT, 'backups');
 const PROJECT_USAGE_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'usage-history-archive.json');
 const PROJECT_LEDGER_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'quota-ledger-archive.json');
-const TOOL_VERSION = '1.7.0';
+const TOOL_VERSION = '1.8.0';
 
 const TAGS = Object.freeze({
   PRELOAD_START: '// --- AntigravityQuotaBar Preload Start ---',
@@ -303,7 +303,8 @@ function generatePreloadSnippet() {
     '    getMeta: () => electron_1.ipcRenderer.invoke("agy-quota-bar:get-meta"),',
     '    getConversationUsage: (opts) => electron_1.ipcRenderer.invoke("agy-quota-bar:get-conversation-usage", opts || {}),',
     '    setOverlayOpen: (open) => electron_1.ipcRenderer.invoke("agy-quota-bar:set-overlay-open", { open: Boolean(open) }),',
-    '    notifyTurnActivity: (info) => electron_1.ipcRenderer.invoke("agy-quota-bar:notify-turn-activity", info || {})',
+    '    notifyTurnActivity: (info) => electron_1.ipcRenderer.invoke("agy-quota-bar:notify-turn-activity", info || {}),',
+    '    openExternal: (url) => electron_1.ipcRenderer.invoke("agy-quota-bar:open-external", { url: String(url || "") })',
     '  });',
     '} catch (_agyQuotaPreloadErr) {}',
     TAGS.PRELOAD_END,
