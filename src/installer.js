@@ -25,7 +25,7 @@ const L10N_DIR = path.join(PROJECT_ROOT, 'l10n');
 const PROJECT_BACKUPS_DIR = path.join(PROJECT_ROOT, 'backups');
 const PROJECT_USAGE_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'usage-history-archive.json');
 const PROJECT_LEDGER_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'quota-ledger-archive.json');
-const TOOL_VERSION = '1.8.2';
+const TOOL_VERSION = '1.8.3';
 
 const TAGS = Object.freeze({
   PRELOAD_START: '// --- AntigravityQuotaBar Preload Start ---',

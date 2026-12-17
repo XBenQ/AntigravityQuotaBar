@@ -2,7 +2,7 @@
 
 > 專為 **Windows 版 Google Antigravity** 打造的 **🚀 雙向智慧模型建議（送出前一鍵選模型）＋ 右上角零配額消耗用量監控 ＋ 完整台灣繁體中文化一鍵修復工具**
 
-![Version](https://img.shields.io/badge/version-v1.8.2-emerald)
+![Version](https://img.shields.io/badge/version-v1.8.3-emerald)
 ![Highlight](https://img.shields.io/badge/Smart%20Model%20Advisor-升檔%20%2F%20降檔%20%2F%20跨模型一鍵切換-8b5cf6)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen)

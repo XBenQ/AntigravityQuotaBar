@@ -41,7 +41,7 @@
       apiBillingStartMs: 0
     },
     meta: {
-      toolVersion: '1.8.2',
+      toolVersion: '1.8.3',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -432,17 +432,49 @@
     return out;
   }
 
+  function fireRadixSelect(el) {
+    if (!el) return;
+    try {
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 20, height: 20 };
+      const clientX = Math.round(rect.left + rect.width / 2);
+      const clientY = Math.round(rect.top + rect.height / 2);
+      const opts = { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window };
+      el.dispatchEvent(new PointerEvent('pointerdown', opts));
+      el.dispatchEvent(new MouseEvent('mousedown', opts));
+      el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
+      el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+      el.click();
+    } catch {
+      try { el.click(); } catch { }
+    }
+  }
+
+  function fireRadixHover(el) {
+    if (!el) return;
+    try {
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 20, height: 20 };
+      const clientX = Math.round(rect.left + rect.width / 2);
+      const clientY = Math.round(rect.top + rect.height / 2);
+      const opts = { bubbles: true, cancelable: true, clientX, clientY, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window };
+      el.dispatchEvent(new PointerEvent('pointerover', opts));
+      el.dispatchEvent(new PointerEvent('pointerenter', { ...opts, bubbles: false }));
+      el.dispatchEvent(new PointerEvent('pointermove', opts));
+      el.dispatchEvent(new MouseEvent('mouseover', opts));
+      el.dispatchEvent(new MouseEvent('mouseenter', { ...opts, bubbles: false }));
+      el.dispatchEvent(new MouseEvent('mousemove', opts));
+      el.focus?.();
+    } catch { }
+  }
+
   /**
-   * 透過宿主原生模型選單切換至指定模型與思考強度（完全相容二進位 Protobuf 傳輸）
+   * 透過宿主原生模型選單切換至指定模型與思考強度（完全相容二進位 Protobuf 與 Radix DropdownMenu）
    */
   async function switchHostModelViaDom(composerEl, targetBaseModel, targetEffort) {
     const trigger = findModelTriggerEl(composerEl);
     if (!trigger) return false;
 
-    // 解析目標模型的正規化名稱（例如 "gemini 4 carbon"）
     const normTargetBase = parser.normalizeLookup(targetBaseModel);
     const wantOrchestrator = /orchestrator/i.test(targetBaseModel);
-    // 判斷目標系列關鍵字（例如 "carbon"、"hydrogen"、"neon"、"argon"、"flash"）
     const targetKeyWord = (targetBaseModel.match(/\b(neon|carbon|hydrogen|argon|flash|pro|ultra|opus|sonnet|haiku|orchestrator)\b/i) || [])[1]?.toLowerCase() || '';
 
     try {
@@ -453,115 +485,144 @@
         return true;
       }
 
-      // 開啟選單
-      trigger.click();
+      // 1. 以 Radix 相容的 PointerDown + Click 展開模型主選單
+      fireRadixSelect(trigger);
       let modelItem = null;
-      for (let attempt = 0; attempt < 12; attempt++) {
-        await waitMs(70);
-        // 搜尋選單項目（涵蓋所有常見 Radix 與選單項目定位器）
-        const items = findVisibleMenuElements('[data-testid*="model-selector"], [role="menuitem"], [role="menuitemradio"], [role="option"]');
-        for (const el of items) {
-          // 排除子強度按鈕、切換開關或大容器
-          if (el.matches('[data-testid*="effort"]') || el.getAttribute('role') === 'menu' || el.getAttribute('role') === 'menubar') continue;
-          const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!txt || txt.length > 80) continue;
-          const norm = parser.normalizeLookup(txt);
-          if (!wantOrchestrator && norm.includes('orchestrator')) continue;
+      let primaryMenuWrapper = null;
 
-          // 比對條件：完整符合目標模型名稱，或者精確包含系列關鍵字（例如 "carbon" 且不含 "neon" 等其他系列）
-          const fullMatch = norm.includes(normTargetBase);
-          const keywordMatch = targetKeyWord && norm.includes(targetKeyWord) && (
-            (targetKeyWord === 'carbon' && !norm.includes('neon') && !norm.includes('hydrogen')) ||
-            (targetKeyWord === 'hydrogen' && !norm.includes('neon') && !norm.includes('carbon')) ||
-            (targetKeyWord === 'neon' && !norm.includes('carbon') && !norm.includes('hydrogen')) ||
-            (targetKeyWord === 'argon' && !norm.includes('neon')) ||
-            (targetKeyWord === 'flash' && !norm.includes('pro'))
-          );
+      for (let attempt = 0; attempt < 15; attempt++) {
+        await waitMs(65);
+        // 僅在已開啟的 Radix Popper 或 Menu 內部尋找模型選項（絕不誤點觸發鈕本身！）
+        const menuRoots = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]'))
+          .filter(r => {
+            if (r.closest(`#${HOST_ID}, #${POPOVER_ID}`)) return false;
+            const rect = r.getBoundingClientRect?.();
+            return rect && rect.width > 0 && rect.height > 0;
+          });
 
-          if (fullMatch || keywordMatch) {
-            modelItem = el;
-            break;
+        for (const root of menuRoots) {
+          const items = root.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-testid*="model-selector-item"], button, div[tabindex]');
+          for (const el of items) {
+            if (el === trigger || el.contains(trigger) || trigger.contains(el)) continue;
+            if (el.matches('[data-testid*="effort"]') || el.getAttribute('role') === 'menu') continue;
+            const rect = el.getBoundingClientRect?.();
+            if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+
+            const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!txt || txt.length > 70) continue;
+            const norm = parser.normalizeLookup(txt);
+            if (!wantOrchestrator && norm.includes('orchestrator')) continue;
+
+            const fullMatch = norm.includes(normTargetBase);
+            const keywordMatch = targetKeyWord && norm.includes(targetKeyWord) && (
+              (targetKeyWord === 'carbon' && !norm.includes('neon') && !norm.includes('hydrogen')) ||
+              (targetKeyWord === 'hydrogen' && !norm.includes('neon') && !norm.includes('carbon')) ||
+              (targetKeyWord === 'neon' && !norm.includes('carbon') && !norm.includes('hydrogen')) ||
+              (targetKeyWord === 'argon' && !norm.includes('neon')) ||
+              (targetKeyWord === 'flash' && !norm.includes('pro'))
+            );
+
+            if (fullMatch || keywordMatch) {
+              modelItem = el;
+              primaryMenuWrapper = root.closest?.('[data-radix-popper-content-wrapper]') || root;
+              break;
+            }
           }
+          if (modelItem) break;
         }
         if (modelItem) break;
       }
 
       if (!modelItem) {
-        // 找不到選項時關閉選單
         try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch { }
         return false;
       }
 
-      // 模擬完整的指標事件（Pointer / Mouse 事件），觸發 Radix SubMenu 展開
+      // 2. 懸停並發送 ArrowRight 展開右側思考強度子選單（Antigravity Radix SubMenu 標準互動）
+      fireRadixHover(modelItem);
+      await waitMs(80);
       try {
-        const rect = modelItem.getBoundingClientRect();
-        const clientX = rect.left + rect.width / 2;
-        const clientY = rect.top + rect.height / 2;
-        const evtInit = { bubbles: true, cancelable: true, clientX, clientY, view: window };
-        modelItem.dispatchEvent(new PointerEvent('pointerdown', evtInit));
-        modelItem.dispatchEvent(new MouseEvent('mousedown', evtInit));
-        modelItem.dispatchEvent(new PointerEvent('pointerup', evtInit));
-        modelItem.dispatchEvent(new MouseEvent('mouseup', evtInit));
-        modelItem.dispatchEvent(new PointerEvent('pointerenter', evtInit));
-        modelItem.dispatchEvent(new PointerEvent('pointerover', evtInit));
-        modelItem.dispatchEvent(new MouseEvent('mouseenter', evtInit));
-        modelItem.dispatchEvent(new MouseEvent('mouseover', evtInit));
+        modelItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, bubbles: true }));
       } catch { }
 
       let effortClicked = false;
-      if (targetEffort && targetEffort !== 'Standard') {
-        const findAndClickEffort = async (maxLoops) => {
-          for (let i = 0; i < maxLoops; i++) {
-            await waitMs(60);
-            const effNodes = findVisibleMenuElements(
-              '[data-testid*="effort"], [data-effort], [role="menuitem"], [role="menuitemradio"], [role="option"]'
-            );
-            for (const node of effNodes) {
-              if (node === modelItem || node.contains(modelItem)) continue;
-              const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').trim();
-              if (txt.length <= 40 && effortMatchesElementText(txt, targetEffort)) {
-                node.click();
+      const findAndClickEffort = async (maxLoops) => {
+        for (let i = 0; i < maxLoops; i++) {
+          await waitMs(65);
+          // 尋找所有可見的強度選項（優先鎖定不在 primaryMenuWrapper 內的新彈出子選單！）
+          const allPoppers = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]'))
+            .filter(r => {
+              if (r.closest(`#${HOST_ID}, #${POPOVER_ID}`)) return false;
+              const rect = r.getBoundingClientRect?.();
+              return rect && rect.width > 0 && rect.height > 0;
+            });
+
+          // 將「非主選單」的子選單放前面優先掃描
+          allPoppers.sort((a, b) => {
+            const aIsSub = primaryMenuWrapper && !primaryMenuWrapper.contains(a) && a !== primaryMenuWrapper ? 0 : 1;
+            const bIsSub = primaryMenuWrapper && !primaryMenuWrapper.contains(b) && b !== primaryMenuWrapper ? 0 : 1;
+            return aIsSub - bIsSub;
+          });
+
+          for (const container of allPoppers) {
+            const isSub = !primaryMenuWrapper || (container !== primaryMenuWrapper && !primaryMenuWrapper.contains(container));
+            const nodes = container.querySelectorAll('[data-testid*="effort"], [data-effort], [role="menuitem"], [role="menuitemradio"], [role="option"]');
+            for (const node of nodes) {
+              if (node === modelItem || node.contains(modelItem) || modelItem.contains(node)) continue;
+              const rect = node.getBoundingClientRect?.();
+              if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+
+              const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+              // 若在主選單裡，排除帶有其他模型名稱的列（避免誤點到別的列上的 Medium 字樣！）
+              if (!isSub && /gemini|claude|gpt|orchestrator/i.test(txt)) continue;
+
+              if (txt.length > 0 && txt.length <= 40 && effortMatchesElementText(txt, targetEffort)) {
+                fireRadixSelect(node);
                 return true;
               }
             }
           }
-          return false;
-        };
+        }
+        return false;
+      };
 
-        // 嘗試在懸停展開的子選單尋找目標強度
-        effortClicked = await findAndClickEffort(6);
+      if (targetEffort && targetEffort !== 'Standard') {
+        effortClicked = await findAndClickEffort(7);
         if (!effortClicked) {
-          // 若子選單未自動彈出，點擊模型項目以展開強度子選單或切換
-          modelItem.click();
+          // 若懸停與 ArrowRight 未展開，點擊模型項目觸發展開或切換
+          fireRadixSelect(modelItem);
           effortClicked = await findAndClickEffort(6);
         }
       } else {
-        modelItem.click();
+        fireRadixSelect(modelItem);
         effortClicked = true;
       }
 
-      // 等待 DOM 與 React 內部狀態更新並關閉 Popper
-      await waitMs(240);
+      // 3. 等待 React 狀態與 DOM 更新
+      await waitMs(250);
       let afterSpec = detectActiveModelSpecFromDom(composerEl);
       let afterNorm = parser.normalizeLookup(afterSpec);
       let baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
       let effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
 
-      // 若尚未切換成功，再次點擊模型項目本體確認
+      // 如果還沒切換到目標模型本體，直接點一下模型列作為備援
       if (!baseOk && modelItem && document.contains(modelItem)) {
-        try { modelItem.click(); } catch { }
-        await waitMs(200);
+        fireRadixSelect(modelItem);
+        await waitMs(220);
         afterSpec = detectActiveModelSpecFromDom(composerEl);
         afterNorm = parser.normalizeLookup(afterSpec);
         baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
         effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
       }
 
-      // 若選單仍開著，發送 Escape 安全關閉以保持介面整潔
+      // 安全關閉任何殘留開啟的選單
       try {
-        const pop = document.querySelector('[data-radix-popper-content-wrapper]');
-        if (pop && pop.offsetHeight > 0) {
-          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        const pops = document.querySelectorAll('[data-radix-popper-content-wrapper]');
+        for (const p of pops) {
+          if (p.offsetHeight > 0) {
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            break;
+          }
         }
       } catch { }
 
@@ -678,9 +739,13 @@
       if (switched) {
         triggerComposerSend(composerEl, sendBtnFallback);
       } else {
-        // 若宿主新版選單結構改變導致自動點擊未成功，幫使用者展開模型選單並保留文字不送出浪費額度
-        const trig = findModelTriggerEl(composerEl);
-        if (trig) trig.click();
+        // 若自動切換確實因宿主版本差異未成功：不要在原位重複點 trigger（避免選單開著又被點關閉，或卡在選單上無回應）
+        // 檢查選單目前是否已開著；若沒開才展開，方便使用者一眼點選，並保留文字不送出浪費額度
+        const isOpenPop = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper]')).some(p => p.offsetHeight > 0);
+        if (!isOpenPop) {
+          const trig = findModelTriggerEl(composerEl);
+          if (trig) fireRadixSelect(trig);
+        }
       }
       return;
     }
@@ -1011,7 +1076,6 @@
 
   function ensureHostCssRule() {
     if (!document.head) return;
-    // 確保宿主模型選單彈窗本身寬度足夠且不被緊縮（由原先 ~280px 自動拓寬至 ~520px）
     let styleEl = document.getElementById(STYLE_FIX_ID);
     if (!styleEl) {
       styleEl = document.createElement('style');
@@ -1019,28 +1083,6 @@
       styleEl.textContent = [
         `#${HOST_ID}, #${HOST_ID} *, #${POPOVER_ID}, #${POPOVER_ID} * {`,
         '  -webkit-app-region: no-drag !important;',
-        '}',
-        // 全面拓寬模型選單容器寬度至 540px，徹底消除 KPI 卡片與模型文字擠壓截斷
-        '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host),',
-        '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) {',
-        '  min-width: 540px !important;',
-        '  max-width: 95vw !important;',
-        '}',
-        '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host) > *,',
-        '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) > * {',
-        '  min-width: 540px !important;',
-        '  max-width: 95vw !important;',
-        '}',
-        '[data-radix-popper-content-wrapper] [role="menu"],',
-        '[data-radix-popper-content-wrapper] [role="listbox"],',
-        '[data-radix-popper-content-wrapper] [data-state="open"] {',
-        '  min-width: 540px !important;',
-        '  width: auto !important;',
-        '  box-sizing: border-box !important;',
-        '}',
-        '#agy-quota-settings-api-host {',
-        '  min-width: 500px !important;',
-        '  width: 100% !important;',
         '}'
       ].join('\n');
       document.head.appendChild(styleEl);
@@ -3133,7 +3175,7 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.2')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.3')}</span>
       </div>
     `;
   }
@@ -3352,22 +3394,21 @@
       sr.appendChild(rootDiv);
     }
 
-    // 依使用者指示：API 用量卡片置於上方，模型選單維持在下方原本位置
-    // 若 anchor 位於彈窗／選單內，插入於該容器頂部（firstChild 之前），讓模型選單完整留在下方
+    // 依使用者指示：徹底移除「模型選擇器下拉選單」內的內嵌卡片（避免窄版選單裁切文字）
+    // 僅在獨立的「設定 > 模型與用量」頁面內完整顯示即時 API 用量卡片！
     const isInsideMenuOrPopper = Boolean(
       anchor.closest?.('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]')
     );
+    if (isInsideMenuOrPopper) {
+      if (existing) existing.remove();
+      return;
+    }
+
     const parent = anchor.parentNode;
     if (parent) {
-      if (isInsideMenuOrPopper) {
-        if (parent.firstChild !== cardHost) {
-          parent.insertBefore(cardHost, parent.firstChild);
-        }
-      } else {
-        // 一般設定頁：插入於 anchor 頂部前方
-        if (cardHost.nextElementSibling !== anchor) {
-          parent.insertBefore(cardHost, anchor);
-        }
+      // 一般設定頁：插入於 anchor 下方（與原生設定頁自然流式銜接）
+      if (cardHost.previousElementSibling !== anchor) {
+        parent.insertBefore(cardHost, anchor.nextSibling);
       }
     }
 
@@ -3393,7 +3434,7 @@
     rootDiv.innerHTML = `
       <div class="hdr">
         <span class="hdr-title">🔑 Gemini API 金鑰即時用量（本機零耗費統計）</span>
-        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.2')}</span>
+        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.3')}</span>
       </div>
       ${apiSum.ready ? `
         <div class="grid">
