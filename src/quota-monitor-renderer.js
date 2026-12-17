@@ -439,8 +439,11 @@
     const trigger = findModelTriggerEl(composerEl);
     if (!trigger) return false;
 
+    // 解析目標模型的正規化名稱（例如 "gemini 4 carbon"）
     const normTargetBase = parser.normalizeLookup(targetBaseModel);
     const wantOrchestrator = /orchestrator/i.test(targetBaseModel);
+    // 判斷目標系列關鍵字（例如 "carbon"、"hydrogen"、"neon"、"argon"、"flash"）
+    const targetKeyWord = (targetBaseModel.match(/\b(neon|carbon|hydrogen|argon|flash|pro|ultra|opus|sonnet|haiku|orchestrator)\b/i) || [])[1]?.toLowerCase() || '';
 
     try {
       // 若觸發鈕目前已是目標模型且思考強度相符，直接回傳成功
@@ -453,16 +456,32 @@
       // 開啟選單
       trigger.click();
       let modelItem = null;
-      for (let attempt = 0; attempt < 10; attempt++) {
-        await waitMs(60);
-        const items = findVisibleMenuElements('[data-testid="model-selector-item"], [role="menuitem"], [role="option"]');
+      for (let attempt = 0; attempt < 12; attempt++) {
+        await waitMs(70);
+        // 搜尋選單項目（涵蓋所有常見 Radix 與選單項目定位器）
+        const items = findVisibleMenuElements('[data-testid*="model-selector"], [role="menuitem"], [role="menuitemradio"], [role="option"]');
         for (const el of items) {
+          // 排除子強度按鈕、切換開關或大容器
+          if (el.matches('[data-testid*="effort"]') || el.getAttribute('role') === 'menu' || el.getAttribute('role') === 'menubar') continue;
           const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!txt || txt.length > 80) continue;
           const norm = parser.normalizeLookup(txt);
-          if (!norm || !norm.includes(normTargetBase)) continue;
           if (!wantOrchestrator && norm.includes('orchestrator')) continue;
-          modelItem = el;
-          break;
+
+          // 比對條件：完整符合目標模型名稱，或者精確包含系列關鍵字（例如 "carbon" 且不含 "neon" 等其他系列）
+          const fullMatch = norm.includes(normTargetBase);
+          const keywordMatch = targetKeyWord && norm.includes(targetKeyWord) && (
+            (targetKeyWord === 'carbon' && !norm.includes('neon') && !norm.includes('hydrogen')) ||
+            (targetKeyWord === 'hydrogen' && !norm.includes('neon') && !norm.includes('carbon')) ||
+            (targetKeyWord === 'neon' && !norm.includes('carbon') && !norm.includes('hydrogen')) ||
+            (targetKeyWord === 'argon' && !norm.includes('neon')) ||
+            (targetKeyWord === 'flash' && !norm.includes('pro'))
+          );
+
+          if (fullMatch || keywordMatch) {
+            modelItem = el;
+            break;
+          }
         }
         if (modelItem) break;
       }
@@ -473,12 +492,20 @@
         return false;
       }
 
-      // 先懸停展開右側思考強度子選單（Antigravity v2.40.0+ 模型選單設計）
+      // 模擬完整的指標事件（Pointer / Mouse 事件），觸發 Radix SubMenu 展開
       try {
-        modelItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
-        modelItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-        modelItem.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-        modelItem.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const rect = modelItem.getBoundingClientRect();
+        const clientX = rect.left + rect.width / 2;
+        const clientY = rect.top + rect.height / 2;
+        const evtInit = { bubbles: true, cancelable: true, clientX, clientY, view: window };
+        modelItem.dispatchEvent(new PointerEvent('pointerdown', evtInit));
+        modelItem.dispatchEvent(new MouseEvent('mousedown', evtInit));
+        modelItem.dispatchEvent(new PointerEvent('pointerup', evtInit));
+        modelItem.dispatchEvent(new MouseEvent('mouseup', evtInit));
+        modelItem.dispatchEvent(new PointerEvent('pointerenter', evtInit));
+        modelItem.dispatchEvent(new PointerEvent('pointerover', evtInit));
+        modelItem.dispatchEvent(new MouseEvent('mouseenter', evtInit));
+        modelItem.dispatchEvent(new MouseEvent('mouseover', evtInit));
       } catch { }
 
       let effortClicked = false;
@@ -487,12 +514,12 @@
           for (let i = 0; i < maxLoops; i++) {
             await waitMs(60);
             const effNodes = findVisibleMenuElements(
-              '[data-testid="model-selector-effort-option"], [data-effort], [role="menuitem"], [role="option"]'
+              '[data-testid*="effort"], [data-effort], [role="menuitem"], [role="menuitemradio"], [role="option"]'
             );
             for (const node of effNodes) {
               if (node === modelItem || node.contains(modelItem)) continue;
               const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').trim();
-              if (txt.length <= 36 && effortMatchesElementText(txt, targetEffort)) {
+              if (txt.length <= 40 && effortMatchesElementText(txt, targetEffort)) {
                 node.click();
                 return true;
               }
@@ -501,9 +528,10 @@
           return false;
         };
 
+        // 嘗試在懸停展開的子選單尋找目標強度
         effortClicked = await findAndClickEffort(6);
         if (!effortClicked) {
-          // 若懸停未展開子選單，點擊模型項目展開或切換
+          // 若子選單未自動彈出，點擊模型項目以展開強度子選單或切換
           modelItem.click();
           effortClicked = await findAndClickEffort(6);
         }
@@ -513,19 +541,19 @@
       }
 
       // 等待 DOM 與 React 內部狀態更新並關閉 Popper
-      await waitMs(220);
+      await waitMs(240);
       let afterSpec = detectActiveModelSpecFromDom(composerEl);
       let afterNorm = parser.normalizeLookup(afterSpec);
-      let baseOk = afterNorm.includes(normTargetBase);
+      let baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
       let effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
 
-      // 若尚未切換成功，嘗試再次直接點擊模型項目以確保選定
+      // 若尚未切換成功，再次點擊模型項目本體確認
       if (!baseOk && modelItem && document.contains(modelItem)) {
         try { modelItem.click(); } catch { }
         await waitMs(200);
         afterSpec = detectActiveModelSpecFromDom(composerEl);
         afterNorm = parser.normalizeLookup(afterSpec);
-        baseOk = afterNorm.includes(normTargetBase);
+        baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
         effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
       }
 
@@ -992,26 +1020,26 @@
         `#${HOST_ID}, #${HOST_ID} *, #${POPOVER_ID}, #${POPOVER_ID} * {`,
         '  -webkit-app-region: no-drag !important;',
         '}',
-        // 全面拓寬模型選單容器寬度至 520px，徹底消除 KPI 卡片與模型文字擠壓截斷
+        // 全面拓寬模型選單容器寬度至 540px，徹底消除 KPI 卡片與模型文字擠壓截斷
         '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host),',
         '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) {',
-        '  min-width: 520px !important;',
+        '  min-width: 540px !important;',
         '  max-width: 95vw !important;',
         '}',
         '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host) > *,',
         '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) > * {',
-        '  min-width: 520px !important;',
+        '  min-width: 540px !important;',
         '  max-width: 95vw !important;',
         '}',
         '[data-radix-popper-content-wrapper] [role="menu"],',
         '[data-radix-popper-content-wrapper] [role="listbox"],',
         '[data-radix-popper-content-wrapper] [data-state="open"] {',
-        '  min-width: 520px !important;',
+        '  min-width: 540px !important;',
         '  width: auto !important;',
         '  box-sizing: border-box !important;',
         '}',
         '#agy-quota-settings-api-host {',
-        '  min-width: 480px !important;',
+        '  min-width: 500px !important;',
         '  width: 100% !important;',
         '}'
       ].join('\n');
@@ -3154,7 +3182,7 @@
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 12px 14px;
+      padding: 10px 12px;
       color: var(--fg);
       box-sizing: border-box;
       width: 100%;
@@ -3163,61 +3191,65 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 8px;
+      gap: 6px;
+      margin-bottom: 7px;
       flex-wrap: wrap;
     }
     .hdr-title {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
       white-space: nowrap;
     }
     .pill {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
       color: var(--ok);
       background: rgba(52, 211, 153, 0.14);
       border: 1px solid var(--border);
-      padding: 2px 8px;
+      padding: 1px 7px;
       border-radius: 999px;
       white-space: nowrap;
     }
     .grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 9px;
+      gap: 6px;
+      margin-bottom: 8px;
     }
     .kpi {
       background: var(--card);
       border: 1px solid var(--sub-border);
       border-radius: 8px;
-      padding: 8px 10px;
+      padding: 6px 7px;
       min-width: 0;
+      box-sizing: border-box;
     }
     .kpi-lbl {
-      font-size: 11px;
+      font-size: 9.5px;
       color: var(--muted);
       margin-bottom: 2px;
       white-space: nowrap;
+      letter-spacing: -0.01em;
     }
     .kpi-val {
-      font-size: 15px;
+      font-size: 13.5px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       color: var(--fg);
       white-space: nowrap;
+      letter-spacing: -0.02em;
     }
     .kpi-val.money { color: var(--ok); }
     .kpi-sub {
-      font-size: 10.5px;
+      font-size: 9.5px;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
       margin-top: 2px;
       white-space: nowrap;
+      letter-spacing: -0.01em;
     }
     .models {
       background: var(--card);
