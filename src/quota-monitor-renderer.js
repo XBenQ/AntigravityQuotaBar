@@ -41,7 +41,7 @@
       apiBillingStartMs: 0
     },
     meta: {
-      toolVersion: '1.8.0',
+      toolVersion: '1.8.2',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -212,6 +212,11 @@
                 const rewritten = advisor.rewriteModelInBody(bodyObj, req.currentModelId, chosenTarget.id);
                 if (rewritten.replaced > 0) {
                   finalArgs = buildSendArgs(args, info, JSON.stringify(rewritten.body));
+                  // 同步於背景非同步通知對話框模型選單跳轉至建議模型（讓畫面左下角按鈕與實際發送模型一致）
+                  try {
+                    const comp = document.querySelector('.surface-composer') || document.querySelector('[data-testid="composer"]') || null;
+                    switchHostModelViaDom(comp, chosenTarget.label || advice.recommendedBaseModel, opt?.effort || advice.recommendedEffort).catch(() => {});
+                  } catch { }
                 }
               } else if (act === 'keep') {
                 state.gateKeepUntil[keepKey] = Date.now() + 30 * 60 * 1000;
@@ -438,10 +443,18 @@
     const wantOrchestrator = /orchestrator/i.test(targetBaseModel);
 
     try {
+      // 若觸發鈕目前已是目標模型且思考強度相符，直接回傳成功
+      const curSpec = detectActiveModelSpecFromDom(composerEl);
+      const curNorm = parser.normalizeLookup(curSpec);
+      if (curNorm.includes(normTargetBase) && (!targetEffort || targetEffort === 'Standard' || effortMatchesElementText(curSpec, targetEffort))) {
+        return true;
+      }
+
+      // 開啟選單
       trigger.click();
       let modelItem = null;
-      for (let attempt = 0; attempt < 8; attempt++) {
-        await waitMs(50);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await waitMs(60);
         const items = findVisibleMenuElements('[data-testid="model-selector-item"], [role="menuitem"], [role="option"]');
         for (const el of items) {
           const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
@@ -460,7 +473,7 @@
         return false;
       }
 
-      // 先懸停展開右側思考強度子選單（Antigravity v2.40.0 模型選單設計）
+      // 先懸停展開右側思考強度子選單（Antigravity v2.40.0+ 模型選單設計）
       try {
         modelItem.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
         modelItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
@@ -472,14 +485,13 @@
       if (targetEffort && targetEffort !== 'Standard') {
         const findAndClickEffort = async (maxLoops) => {
           for (let i = 0; i < maxLoops; i++) {
-            await waitMs(50);
+            await waitMs(60);
             const effNodes = findVisibleMenuElements(
               '[data-testid="model-selector-effort-option"], [data-effort], [role="menuitem"], [role="option"]'
             );
             for (const node of effNodes) {
               if (node === modelItem || node.contains(modelItem)) continue;
               const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').trim();
-              // 子選單的強度項目文字通常精簡（如 "Medium"、"Low"、"High"、"Extra High"）
               if (txt.length <= 36 && effortMatchesElementText(txt, targetEffort)) {
                 node.click();
                 return true;
@@ -489,22 +501,42 @@
           return false;
         };
 
-        effortClicked = await findAndClickEffort(5);
+        effortClicked = await findAndClickEffort(6);
         if (!effortClicked) {
-          // 若懸停未展開子選單，改以點擊模型項目本身（部分版本點選即切換或展開強度）
+          // 若懸停未展開子選單，點擊模型項目展開或切換
           modelItem.click();
-          effortClicked = await findAndClickEffort(5);
+          effortClicked = await findAndClickEffort(6);
         }
       } else {
         modelItem.click();
         effortClicked = true;
       }
 
-      await waitMs(140);
-      const afterSpec = detectActiveModelSpecFromDom(composerEl);
-      const afterNorm = parser.normalizeLookup(afterSpec);
-      const baseOk = afterNorm.includes(normTargetBase);
-      const effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
+      // 等待 DOM 與 React 內部狀態更新並關閉 Popper
+      await waitMs(220);
+      let afterSpec = detectActiveModelSpecFromDom(composerEl);
+      let afterNorm = parser.normalizeLookup(afterSpec);
+      let baseOk = afterNorm.includes(normTargetBase);
+      let effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
+
+      // 若尚未切換成功，嘗試再次直接點擊模型項目以確保選定
+      if (!baseOk && modelItem && document.contains(modelItem)) {
+        try { modelItem.click(); } catch { }
+        await waitMs(200);
+        afterSpec = detectActiveModelSpecFromDom(composerEl);
+        afterNorm = parser.normalizeLookup(afterSpec);
+        baseOk = afterNorm.includes(normTargetBase);
+        effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
+      }
+
+      // 若選單仍開著，發送 Escape 安全關閉以保持介面整潔
+      try {
+        const pop = document.querySelector('[data-radix-popper-content-wrapper]');
+        if (pop && pop.offsetHeight > 0) {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }
+      } catch { }
+
       return Boolean(baseOk && (effOk || effortClicked));
     } catch {
       return false;
@@ -951,7 +983,7 @@
 
   function ensureHostCssRule() {
     if (!document.head) return;
-    // 確保宿主模型選單彈窗本身寬度足夠且不被緊縮（由原先 ~280px 自動拓寬至 ~420px）
+    // 確保宿主模型選單彈窗本身寬度足夠且不被緊縮（由原先 ~280px 自動拓寬至 ~520px）
     let styleEl = document.getElementById(STYLE_FIX_ID);
     if (!styleEl) {
       styleEl = document.createElement('style');
@@ -960,18 +992,27 @@
         `#${HOST_ID}, #${HOST_ID} *, #${POPOVER_ID}, #${POPOVER_ID} * {`,
         '  -webkit-app-region: no-drag !important;',
         '}',
-        // 拓寬模型選單容器寬度，避免文字與 API 用量卡片擁擠
+        // 全面拓寬模型選單容器寬度至 520px，徹底消除 KPI 卡片與模型文字擠壓截斷
         '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host),',
         '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) {',
-        '  min-width: 420px !important;',
-        '  max-width: 92vw !important;',
+        '  min-width: 520px !important;',
+        '  max-width: 95vw !important;',
+        '}',
+        '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host) > *,',
+        '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) > * {',
+        '  min-width: 520px !important;',
+        '  max-width: 95vw !important;',
         '}',
         '[data-radix-popper-content-wrapper] [role="menu"],',
         '[data-radix-popper-content-wrapper] [role="listbox"],',
         '[data-radix-popper-content-wrapper] [data-state="open"] {',
-        '  min-width: 420px !important;',
+        '  min-width: 520px !important;',
         '  width: auto !important;',
         '  box-sizing: border-box !important;',
+        '}',
+        '#agy-quota-settings-api-host {',
+        '  min-width: 480px !important;',
+        '  width: 100% !important;',
         '}'
       ].join('\n');
       document.head.appendChild(styleEl);
@@ -3064,7 +3105,7 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.0')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.2')}</span>
       </div>
     `;
   }
@@ -3127,65 +3168,56 @@
       flex-wrap: wrap;
     }
     .hdr-title {
-      font-size: 12.5px;
+      font-size: 13px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       white-space: nowrap;
     }
     .pill {
-      font-size: 10px;
+      font-size: 10.5px;
       font-weight: 600;
       color: var(--ok);
       background: rgba(52, 211, 153, 0.14);
       border: 1px solid var(--border);
-      padding: 2px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       white-space: nowrap;
     }
     .grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 6px;
-      margin-bottom: 8px;
-    }
-    @media (max-width: 520px) {
-      .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      gap: 8px;
+      margin-bottom: 9px;
     }
     .kpi {
       background: var(--card);
       border: 1px solid var(--sub-border);
       border-radius: 8px;
-      padding: 7px 8px;
+      padding: 8px 10px;
       min-width: 0;
     }
     .kpi-lbl {
-      font-size: 10.5px;
+      font-size: 11px;
       color: var(--muted);
       margin-bottom: 2px;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .kpi-val {
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       color: var(--fg);
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .kpi-val.money { color: var(--ok); }
     .kpi-sub {
-      font-size: 10px;
+      font-size: 10.5px;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
       margin-top: 2px;
       white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
     }
     .models {
       background: var(--card);
@@ -3329,7 +3361,7 @@
     rootDiv.innerHTML = `
       <div class="hdr">
         <span class="hdr-title">🔑 Gemini API 金鑰即時用量（本機零耗費統計）</span>
-        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.0')}</span>
+        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.2')}</span>
       </div>
       ${apiSum.ready ? `
         <div class="grid">

@@ -1,5 +1,17 @@
 # Changelog
 
+## `v1.8.2` — 2026-12-18
+### Changed
+- **模型選單內嵌 API 用量卡片版面拓寬至 520px（徹底解決文字擠壓與省略號）**：
+  - 更新 `src/quota-monitor-renderer.js`：注入全域樣式強化，強制拓寬 `@radix-ui/react-popover` 下拉層級至 `min-width: 520px !important; max-width: 95vw !important;`，並將內嵌宿主 `#agy-quota-settings-api-host` 寬度設為 `min-width: 480px !important; width: 100% !important;`。
+  - 移除 KPI 卡片項目標題與數值強制的 `overflow: hidden; text-overflow: ellipsis;`，四欄網格間距由 `6px` 微調為 `8px`，使「今日估算費用」、「今日消耗 Token」、「本月累計估算」、「快取命中率」及對應數字完全展開不擠壓。
+- **一鍵修復 .bat 與狀態檢查即時顯示工具版本與 Antigravity 宿主版本**：
+  - 更新 `點兩下修復中文化與用量監控.bat` 標題列為 `Antigravity 模型用量監控 ＋ 台灣繁體中文化 (v1.8.2) 一鍵修復工具`。
+  - 升級 `src/installer.js`（`TOOL_VERSION: '1.8.2'`）：`--status` 輸出的前兩行明確包含工具版本（`v1.8.2`）與 Antigravity 宿主版本（如 `v2.41.1`），使用者雙擊執行時第一時間一目了然。
+- **智慧模型建議切換後自動連動對話框模型選單跳轉**：
+  - 強化 `src/quota-monitor-renderer.js` 之 `switchHostModelViaDom()`：調高選單展開與點擊後的等待時延（`220ms`），加入目標切換驗證與二次點擊保證，切換完成自動發送 Escape 安全關閉下拉選單。
+  - 強化底層 `fetch` 攔截軌道：當使用者在建議視窗點選「改用建議模型」時，背景非同步觸發 `switchHostModelViaDom()`，確保對話框左下角按鈕視覺也立即跳轉至建議的模型與強度。
+
 ## `v1.8.1` — 2026-12-18
 ### Fixed
 - **修復「API 金鑰用量顯示」設為「自動 (`auto`)」時未自動切換為 API 模式之問題（`src/quota-monitor-renderer.js`）**：

@@ -25,7 +25,7 @@ const L10N_DIR = path.join(PROJECT_ROOT, 'l10n');
 const PROJECT_BACKUPS_DIR = path.join(PROJECT_ROOT, 'backups');
 const PROJECT_USAGE_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'usage-history-archive.json');
 const PROJECT_LEDGER_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'quota-ledger-archive.json');
-const TOOL_VERSION = '1.8.0';
+const TOOL_VERSION = '1.8.2';
 
 const TAGS = Object.freeze({
   PRELOAD_START: '// --- AntigravityQuotaBar Preload Start ---',
@@ -518,8 +518,9 @@ function runStatus(args) {
   const cacheSnapshot = usageRecovery.loadResilientCache(getLocalStateDir(), PROJECT_USAGE_ARCHIVE);
   const savedConvCount = Object.keys(cacheSnapshot.entries || {}).length;
   console.log('==========================================================');
-  console.log(' Antigravity 模型用量監控 ＋ 台灣繁體中文化 狀態檢查');
+  console.log(` Antigravity 模型用量監控 ＋ 繁體中文化 (v${TOOL_VERSION}) 狀態檢查`);
   console.log('==========================================================');
+  console.log(`工具版本      ：v${TOOL_VERSION}（雙向智慧模型建議 ＋ BYOK API 費用整合）`);
   console.log(`安裝路徑      ：${inst.asarPath}`);
   console.log(`Antigravity 版本：v${info.version || '未知'}`);
   console.log(`目前檔案狀態  ：${info.isClean ? '官方英文原版（尚未套用）' : '已套用自訂補丁'}`);
