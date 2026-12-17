@@ -951,6 +951,7 @@
 
   function ensureHostCssRule() {
     if (!document.head) return;
+    // 確保宿主模型選單彈窗本身寬度足夠且不被緊縮（由原先 ~280px 自動拓寬至 ~420px）
     let styleEl = document.getElementById(STYLE_FIX_ID);
     if (!styleEl) {
       styleEl = document.createElement('style');
@@ -958,6 +959,19 @@
       styleEl.textContent = [
         `#${HOST_ID}, #${HOST_ID} *, #${POPOVER_ID}, #${POPOVER_ID} * {`,
         '  -webkit-app-region: no-drag !important;',
+        '}',
+        // 拓寬模型選單容器寬度，避免文字與 API 用量卡片擁擠
+        '[data-radix-popper-content-wrapper]:has(#agy-quota-settings-api-host),',
+        '[data-radix-popper-content-wrapper]:has([data-testid="model-selector-item"]) {',
+        '  min-width: 420px !important;',
+        '  max-width: 92vw !important;',
+        '}',
+        '[data-radix-popper-content-wrapper] [role="menu"],',
+        '[data-radix-popper-content-wrapper] [role="listbox"],',
+        '[data-radix-popper-content-wrapper] [data-state="open"] {',
+        '  min-width: 420px !important;',
+        '  width: auto !important;',
+        '  box-sizing: border-box !important;',
         '}'
       ].join('\n');
       document.head.appendChild(styleEl);
@@ -3061,8 +3075,10 @@
   const SETTINGS_CARD_STYLES = `
     :host {
       display: block;
-      margin-top: 10px;
-      margin-bottom: 14px;
+      margin-top: 6px;
+      margin-bottom: 10px;
+      width: 100%;
+      box-sizing: border-box;
       font-family: "Segoe UI", "Microsoft JhengHei UI", "PingFang TC", system-ui, sans-serif;
       --bg: rgba(52, 211, 153, 0.07);
       --card: rgba(255, 255, 255, 0.04);
@@ -3097,58 +3113,86 @@
       background: var(--bg);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 16px;
+      padding: 12px 14px;
       color: var(--fg);
+      box-sizing: border-box;
+      width: 100%;
     }
     .hdr {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 10px;
+      gap: 8px;
+      margin-bottom: 8px;
       flex-wrap: wrap;
     }
     .hdr-title {
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      white-space: nowrap;
     }
     .pill {
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
       color: var(--ok);
       background: rgba(52, 211, 153, 0.14);
       border: 1px solid var(--border);
-      padding: 2px 8px;
+      padding: 2px 7px;
       border-radius: 999px;
+      white-space: nowrap;
     }
     .grid {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 10px;
+      gap: 6px;
+      margin-bottom: 8px;
     }
-    @media (max-width: 640px) {
+    @media (max-width: 520px) {
       .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .kpi {
       background: var(--card);
       border: 1px solid var(--sub-border);
-      border-radius: 9px;
-      padding: 9px 10px;
+      border-radius: 8px;
+      padding: 7px 8px;
+      min-width: 0;
     }
-    .kpi-lbl { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
-    .kpi-val { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); }
+    .kpi-lbl {
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-val {
+      font-size: 14px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--fg);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .kpi-val.money { color: var(--ok); }
-    .kpi-sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .kpi-sub {
+      font-size: 10px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .models {
       background: var(--card);
       border: 1px solid var(--sub-border);
       border-radius: 8px;
-      padding: 8px 10px;
-      margin-bottom: 10px;
+      padding: 7px 10px;
+      margin-bottom: 8px;
       display: flex;
       flex-direction: column;
       gap: 4px;
@@ -3157,35 +3201,46 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      font-size: 11.5px;
+      gap: 12px;
+      font-size: 11px;
       color: var(--fg2);
     }
-    .m-stat { font-variant-numeric: tabular-nums; color: var(--muted); }
+    .m-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .m-stat {
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
     .acts {
       display: flex;
       flex-wrap: wrap;
-      gap: 7px;
-      margin-bottom: 7px;
+      gap: 6px;
+      margin-bottom: 6px;
     }
     .btn {
       all: unset;
       box-sizing: border-box;
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      font-size: 11.5px;
+      gap: 4px;
+      font-size: 11px;
       font-weight: 600;
-      padding: 6px 10px;
-      border-radius: 7px;
+      padding: 5px 9px;
+      border-radius: 6px;
       background: var(--btn-bg);
       border: 1px solid var(--sub-border);
       color: var(--fg2);
       cursor: pointer;
+      white-space: nowrap;
     }
     .btn:hover { background: var(--btn-hover); color: var(--fg); border-color: var(--accent-border); }
     .btn.primary { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent); }
-    .note { font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+    .note { font-size: 10px; color: var(--muted); line-height: 1.4; }
   `;
 
   function handleSettingsCardClick(ev) {
@@ -3233,8 +3288,23 @@
       sr.appendChild(rootDiv);
     }
 
-    if (cardHost.previousElementSibling !== anchor && anchor.parentNode) {
-      anchor.parentNode.insertBefore(cardHost, anchor.nextSibling);
+    // 依使用者指示：API 用量卡片置於上方，模型選單維持在下方原本位置
+    // 若 anchor 位於彈窗／選單內，插入於該容器頂部（firstChild 之前），讓模型選單完整留在下方
+    const isInsideMenuOrPopper = Boolean(
+      anchor.closest?.('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]')
+    );
+    const parent = anchor.parentNode;
+    if (parent) {
+      if (isInsideMenuOrPopper) {
+        if (parent.firstChild !== cardHost) {
+          parent.insertBefore(cardHost, parent.firstChild);
+        }
+      } else {
+        // 一般設定頁：插入於 anchor 頂部前方
+        if (cardHost.nextElementSibling !== anchor) {
+          parent.insertBefore(cardHost, anchor);
+        }
+      }
     }
 
     const theme = state.isLightTheme ? 'light' : 'dark';
@@ -3288,7 +3358,7 @@
           <div class="models">
             ${topModels.slice(0, 4).map(m => `
               <div class="m-row">
-                <span>${escHtml(m.model)}（${topScope}）</span>
+                <span class="m-name">${escHtml(m.model)}（${topScope}）</span>
                 <span class="m-stat">${m.calls} 次 · ${fmtTokens(m.totalTokens)} Token · ${fmtUsd(m.costUsd)}（${fmtTwd(m.costTwd)}）</span>
               </div>
             `).join('')}
