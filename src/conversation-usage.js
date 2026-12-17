@@ -291,24 +291,25 @@ async function collectConversationUsageReport(options = {}) {
   const cache = recovery.loadResilientCache(stateDir, projectArchivePath);
   let cacheDirty = false;
 
-  // 2. 若提供本機 Antigravity 資料目錄，偵測未收錄對話、強制重整，或尚有「對話 xxxxxxxx」未解析子代理歸屬時，自動唯讀補讀 SQLite DB
+  // 2. 若提供本機 Antigravity 資料目錄，以 mtime 增量比對唯讀同步 SQLite DB（僅讀取有變動或未建檔的 .db，穩定態 < 10ms）
   let sqliteRecoveredCount = 0;
+  let sqliteSkippedCount = 0;
   if (antigravityDataDir && fs.existsSync(antigravityDataDir)) {
     try {
-      const convDir = path.join(antigravityDataDir, 'conversations');
-      const dbCount = fs.existsSync(convDir)
-        ? fs.readdirSync(convDir).filter(f => f.endsWith('.db')).length
-        : 0;
       const cachedVals = Object.values(cache.entries).map(e => e?.data).filter(Boolean);
-      const cachedCount = cachedVals.length;
       const hasUnresolvedGenericTitle = cachedVals.some(d => /^對話 [0-9a-f]{8}$/.test(String(d.title || '')));
-      if (forceRefresh || dbCount > cachedCount || hasUnresolvedGenericTitle) {
-        const sqliteRes = recovery.scanSqliteConversationHistory(antigravityDataDir);
-        if (sqliteRes.ok && Object.keys(sqliteRes.entries).length > 0) {
-          const merged = recovery.mergeCacheMaps(cache.entries, sqliteRes.entries);
-          cache.entries = merged.entries;
-          sqliteRecoveredCount = merged.added + merged.upgraded;
-          if (sqliteRecoveredCount > 0 || hasUnresolvedGenericTitle) cacheDirty = true;
+      const sqliteRes = recovery.scanSqliteConversationHistory(antigravityDataDir, {
+        existingEntries: cache.entries,
+        force: forceRefresh
+      });
+      sqliteSkippedCount = Number(sqliteRes.skippedUnchangedCount || 0);
+      if (sqliteRes.ok && Object.keys(sqliteRes.entries).length > 0) {
+        const merged = recovery.mergeCacheMaps(cache.entries, sqliteRes.entries);
+        cache.entries = merged.entries;
+        sqliteRecoveredCount = merged.added + merged.upgraded;
+        // 若首次補齊 dbMtimeMs 或有新增／升級紀錄，寫回快取讓後續背景預載秒速跳過
+        if (sqliteRecoveredCount > 0 || hasUnresolvedGenericTitle || Object.keys(sqliteRes.entries).length > 0) {
+          cacheDirty = true;
         }
       }
     } catch { }
@@ -363,14 +364,17 @@ async function collectConversationUsageReport(options = {}) {
           ? await fetchAllGeneratorMetadataForCascade(callRpc, job.cascadeId)
           : [];
         const fresh = summarizeConversationMetadata(job.cascadeId, job.entry, gmList);
-        const prevData = cache.entries[job.cascadeId]?.data || null;
+        const prevEntry = cache.entries[job.cascadeId] || null;
+        const prevData = prevEntry?.data || null;
         // 關鍵防呆：嚴格單調合併，絕不因冷啟動或空回傳覆寫既有非零歷史
         const merged = mergeConversationRecords(prevData, fresh);
-        cache.entries[job.cascadeId] = {
+        const nextEntry = {
           fingerprint: job.fingerprint,
           updatedAtMs: Date.now(),
           data: merged
         };
+        if (prevEntry?.dbMtimeMs) nextEntry.dbMtimeMs = prevEntry.dbMtimeMs;
+        cache.entries[job.cascadeId] = nextEntry;
         fetchedCount += 1;
         cacheDirty = true;
       } catch {
@@ -426,6 +430,7 @@ async function collectConversationUsageReport(options = {}) {
       mergedSubagentCount: rolled.mergedSubagentCount,
       rawRecordCount: rolled.rawCount,
       sqliteRecoveredCount,
+      sqliteSkippedCount,
       scannedCount: results.length,
       cacheHits,
       fetchedCount,

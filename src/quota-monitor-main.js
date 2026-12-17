@@ -20,8 +20,9 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const TOOL_VERSION = '1.6.0';
+const TOOL_VERSION = '1.7.0';
 const CACHE_TTL_MS = 15000;
+const USAGE_CACHE_TTL_MS = 20000;
 const MANUAL_COOLDOWN_MS = 3000;
 const RPC_TIMEOUT_MS = 10000;
 
@@ -396,11 +397,22 @@ function getUsageCollector() {
 }
 
 let inFlightUsagePromise = null;
+let cachedUsageReport = null;
+let lastUsageFetchAtMs = 0;
+let startupPrewarmScheduled = false;
 
 /**
- * 按需唯讀取得每個對話的詳細 Token 與費用統計（增量快取，0 模型配額消耗）
+ * 唯讀取得每個對話的詳細 Token 與費用統計（支援背景預先載入 + 20 秒記憶體快取 + 增量磁碟快取，0 模型配額消耗）
  */
 async function fetchConversationUsage(options = {}) {
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const force = options.force === true;
+  const useMemCache = !options.rpcCaller || options.useMemoryCache === true;
+
+  if (useMemCache && !force && cachedUsageReport && cachedUsageReport.ok && (nowMs - lastUsageFetchAtMs) < USAGE_CACHE_TTL_MS) {
+    return { ...cachedUsageReport, fromMemoryCache: true };
+  }
+
   if (inFlightUsagePromise && !options.rpcCaller) {
     return inFlightUsagePromise;
   }
@@ -420,14 +432,20 @@ async function fetchConversationUsage(options = {}) {
       ? path.join(os.homedir(), '.gemini', 'antigravity')
       : null;
 
-    return collector.collectConversationUsageReport({
+    const report = await collector.collectConversationUsageReport({
       callRpc,
       stateDir: options.stateDir !== undefined ? options.stateDir : getStateDir(),
       antigravityDataDir: options.antigravityDataDir !== undefined ? options.antigravityDataDir : defaultAgyDataDir,
-      force: options.force === true,
+      force,
       limit: options.limit,
       nowMs: options.nowMs
     });
+
+    if (useMemCache && report && report.ok) {
+      cachedUsageReport = report;
+      lastUsageFetchAtMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+    }
+    return report;
   };
 
   if (options.rpcCaller) {
@@ -544,6 +562,9 @@ function resetCacheForTest() {
   cachedSnapshot = null;
   lastFetchAtMs = 0;
   inFlightPromise = null;
+  cachedUsageReport = null;
+  lastUsageFetchAtMs = 0;
+  inFlightUsagePromise = null;
   activeTurnHint = { cascadeId: '', modelLabel: '', updatedAtMs: 0 };
 }
 
@@ -704,6 +725,15 @@ function installQuotaMonitor(win, explicitContents = null) {
         injectIntoWebContents(wc);
       }
     } catch { }
+
+    // 啟動後延遲 4 秒背景靜默預熱一次對話詳細用量快取（純唯讀零耗費，讓使用者首次點開「詳細資料」即秒開）
+    if (!startupPrewarmScheduled) {
+      startupPrewarmScheduled = true;
+      const t = setTimeout(() => {
+        fetchConversationUsage({ force: false }).catch(() => { });
+      }, 4000);
+      if (t && typeof t.unref === 'function') t.unref();
+    }
   } catch (err) {
     console.warn('[AntigravityQuotaBar] 掛載視窗監控失敗：', err?.message || err);
   }
@@ -712,6 +742,7 @@ function installQuotaMonitor(win, explicitContents = null) {
 module.exports = {
   TOOL_VERSION,
   CACHE_TTL_MS,
+  USAGE_CACHE_TTL_MS,
   MANUAL_COOLDOWN_MS,
   DEFAULT_PREFS,
   getStateDir,

@@ -1,6 +1,6 @@
 {
   "name": "antigravity-quota-bar",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Antigravity 右上角零耗費模型用量監控 ＋ 台灣繁體中文化一鍵修復工具",
   "private": true,
   "engines": {

@@ -527,13 +527,16 @@ function mergeCacheMaps(targetEntries, incomingEntries, updatedAtMs = Date.now()
     if (!incomingData || typeof incomingData !== 'object') continue;
     const prevEntry = out[cid];
     const prevData = prevEntry?.data || null;
+    const mergedDbMtimeMs = Math.max(Number(prevEntry?.dbMtimeMs || 0), Number(rawEntry?.dbMtimeMs || 0)) || 0;
     if (!prevData) {
       const normalized = mergeConversationRecords(null, { ...incomingData, cascadeId: cid });
-      out[cid] = {
+      const nextEntry = {
         fingerprint: rawEntry.fingerprint || buildConversationFingerprintFromRecord(normalized),
         updatedAtMs: rawEntry.updatedAtMs || updatedAtMs,
         data: normalized
       };
+      if (mergedDbMtimeMs > 0) nextEntry.dbMtimeMs = mergedDbMtimeMs;
+      out[cid] = nextEntry;
       added += 1;
     } else {
       const merged = mergeConversationRecords(prevData, { ...incomingData, cascadeId: cid });
@@ -547,11 +550,13 @@ function mergeCacheMaps(targetEntries, incomingEntries, updatedAtMs = Date.now()
         merged.rootConversationId !== (prevData.rootConversationId || '') ||
         merged.agentName !== (prevData.agentName || '') ||
         Boolean(merged.isSubagent) !== Boolean(prevData.isSubagent);
-      out[cid] = {
+      const nextEntry = {
         fingerprint: buildConversationFingerprintFromRecord(merged),
         updatedAtMs: changed ? updatedAtMs : (prevEntry.updatedAtMs || updatedAtMs),
         data: merged
       };
+      if (mergedDbMtimeMs > 0) nextEntry.dbMtimeMs = mergedDbMtimeMs;
+      out[cid] = nextEntry;
       if (merged.totalTokens > prevData.totalTokens || merged.calls > prevData.calls) {
         upgraded += 1;
       }
@@ -575,11 +580,15 @@ function getDefaultAntigravityDataDir() {
   return path.join(os.homedir(), '.gemini', 'antigravity');
 }
 
-function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravityDataDir()) {
+function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravityDataDir(), options = {}) {
   const sqlite = tryLoadNodeSqlite();
   if (!sqlite) {
-    return { ok: false, reason: 'node:sqlite 不可用', entries: {}, scannedDbCount: 0 };
+    return { ok: false, reason: 'node:sqlite 不可用', entries: {}, scannedDbCount: 0, skippedUnchangedCount: 0 };
   }
+  const existingEntries = options && options.existingEntries && typeof options.existingEntries === 'object'
+    ? options.existingEntries
+    : null;
+  const forceFullScan = Boolean(options && options.force === true);
   const { DatabaseSync } = sqlite;
   const summariesDbPath = path.join(antigravityDataDir, 'conversation_summaries.db');
   const convDir = path.join(antigravityDataDir, 'conversations');
@@ -649,6 +658,7 @@ function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravit
 
   const entries = {};
   let scannedDbCount = 0;
+  let skippedUnchangedCount = 0;
   let failedDbCount = 0;
 
   if (fs.existsSync(convDir)) {
@@ -660,6 +670,30 @@ function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravit
     for (const fileName of dbFiles) {
       const cid = fileName.slice(0, -3);
       const fullPath = path.join(convDir, fileName);
+      let fileMtimeMs = 0;
+      try {
+        fileMtimeMs = Math.round(fs.statSync(fullPath).mtimeMs);
+      } catch { }
+
+      // 增量預載加速：若該 .db 檔案 mtime 未變動且快取內已有完整標題與父子歸屬，直接跳過開檔解碼（< 5ms 完成全目錄巡檢）
+      const prevEntry = !forceFullScan && existingEntries ? existingEntries[cid] : null;
+      const meta = metaById.get(cid) || null;
+      if (
+        prevEntry &&
+        prevEntry.data &&
+        fileMtimeMs > 0 &&
+        Number(prevEntry.dbMtimeMs || 0) >= fileMtimeMs &&
+        (!isGenericFallbackTitle(prevEntry.data.title, cid) || !meta?.title) &&
+        (!meta || (
+          Number(meta.stepCount || 0) <= Number(prevEntry.data.stepCount || 0) &&
+          (!meta.title || meta.title === prevEntry.data.title) &&
+          String(meta.parentConversationId || '') === String(prevEntry.data.parentConversationId || '')
+        ))
+      ) {
+        skippedUnchangedCount += 1;
+        continue;
+      }
+
       let db = null;
       try {
         db = new DatabaseSync(fullPath, { readOnly: true });
@@ -678,16 +712,12 @@ function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravit
           if (parsed) parsedCalls.push(parsed);
         }
 
-        let meta = metaById.get(cid);
-        if (!meta) {
-          let mtimeMs = 0;
-          try { mtimeMs = Math.round(fs.statSync(fullPath).mtimeMs); } catch { }
-          meta = { title: '', stepCount: 0, lastModifiedMs: mtimeMs, workspaceName: '' };
-        }
-        const rec = buildConversationRecordFromCalls(cid, meta, parsedCalls);
+        const resolvedMeta = meta || { title: '', stepCount: 0, lastModifiedMs: fileMtimeMs, workspaceName: '' };
+        const rec = buildConversationRecordFromCalls(cid, resolvedMeta, parsedCalls);
         entries[cid] = {
           fingerprint: buildConversationFingerprintFromRecord(rec),
           updatedAtMs: Date.now(),
+          dbMtimeMs: fileMtimeMs || undefined,
           data: rec
         };
         scannedDbCount += 1;
@@ -698,7 +728,7 @@ function scanSqliteConversationHistory(antigravityDataDir = getDefaultAntigravit
     }
   }
 
-  return { ok: true, entries, scannedDbCount, failedDbCount, summaryCount: metaById.size };
+  return { ok: true, entries, scannedDbCount, skippedUnchangedCount, failedDbCount, summaryCount: metaById.size };
 }
 
 function scanPricingLedgerFallback(antigravityDataDir = getDefaultAntigravityDataDir(), summaryMetaMap = null) {

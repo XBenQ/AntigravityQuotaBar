@@ -1,5 +1,20 @@
 # Changelog
 
+## `v1.7.0` — 2026-12-17
+### Changed
+- **升級為「雙向智慧模型與思考強度適配建議」（升檔提質／省量降檔／跨模型強項與配額池分流＋多選項一鍵切換）**：
+  - 全面升級 `src/model-advisor.js`（`analyzePreSendRecommendation`、`analyzeConversationRecommendation`、`buildGlobalAdviceReport`）與 `src/quota-monitor-renderer.js` 送出前建議視窗，不再僅限於降檔省量，而是雙向輔助使用者挑出最適合當下需求的模型與思考強度（`Low / Medium / High / XHigh`）：
+    1. **品質升檔建議（`upgrade`）**：當目前停留在輕量模型（如 `Gemini 4 Carbon`）或 `Low` 輕量思考強度，卻送出複雜系統架構、跨檔案重構、錯誤堆疊追蹤（`Stack Trace`）根因除錯或安全性診斷時，主動建議升檔至主力高階模型（如 `Gemini 4 Neon (High)`、`Claude Sonnet 5.5 (High)`、極深思考 `XHigh` 或多代理 `Orchestrator`），避免因推理深度不足而反覆重試消耗更多配額。
+    2. **跨模型強項適配與配額池分流（`cross_model`）**：針對前端介面設計系統／元件互動與程式碼審查（`Code Review`）等任務主動推薦強項模型選項；此外當目前模型所屬配額池吃緊（`<= 15%`）而另一供應商配額池仍充裕（`>= 45%`）時，主動建議跨池分流，不犧牲品質又能避免中途觸頂。
+    3. **省量降檔建議（`downgrade`）**：簡短確認或日常翻譯／整理／微調卻開啟高階模型或 `XHigh` 時，同時提供「輕快模型最省量首選」與「保留原模型調降思考強度」多個選項。
+  - **多選項一鍵切換並送出**：送出前建議視窗一次列出 **最多 3 個現行版本可用候選方案**（附推薦原因標籤、預估省量或目前配額池剩餘 `%`，且自動排除無權限與 `0%` 已耗盡池），點擊任一選項即透過 `switchHostModelViaDom()` 自動操作宿主模型選單切換後立即送出。
+  - 詳細資料視窗第 3 分頁同步升級為「💡 智慧模型建議」，同時標示過往可省量降檔與建議升檔／換模型的對話。
+- **「📊 詳細資料」明細隨自動同步頻率背景預先載入（點開 0 毫秒秒開免等待）**：
+  - 升級 `src/usage-recovery.js`（`scanSqliteConversationHistory`）：為每筆對話快取記錄 `.db` 檔案 `dbMtimeMs`，背景增量同步時直接秒速跳過未變動的歷史 `.db` 檔（200+ 對話穩定態巡檢 `< 10 ms`）。
+  - 升級 `src/quota-monitor-main.js`（`fetchConversationUsage`）：新增啟動後延遲靜默預熱與 20 秒主行程記憶體快取（`USAGE_CACHE_TTL_MS`），避免短時間重複觸發本機查詢。
+  - 升級 `src/quota-monitor-renderer.js`：於啟動後、每次自動同步頻率（`1 / 5 / 10 分`）觸發時，以及每輪對話回應完成後於背景靜默預載更新 `state.detailReport`（全程 100% 本機唯讀、0 模型配額消耗）；使用者點開左上角「📊 詳細資料」時直接自記憶體渲染，達成 **0 毫秒秒開免等待**。
+- 備份 `v1.6.0` 原檔至 `backups/v1.6.0/`；擴充 `test/quota-monitor.test.js` 至 18 項單元測試，並通過無頭瀏覽器 E2E 驗證與 Antigravity `v2.41.1` 隔離乾跑。
+
 ## `v1.6.0` — 2026-12-16
 ### Added
 - **詳細資料顯示每個對話「模型配額從幾%被扣到幾%」**：

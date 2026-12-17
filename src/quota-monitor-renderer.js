@@ -34,7 +34,7 @@
       preSendAdvice: true
     },
     meta: {
-      toolVersion: '1.6.0',
+      toolVersion: '1.7.0',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -50,11 +50,14 @@
     detailOpen: false,
     gateOpen: false,
     gateResolve: null,
+    gateOptions: [],
     gateKeepUntil: {},
     bypassGateUntil: 0,
     lastNotifiedCascadeId: '',
     overlayActive: false,
     detailLoading: false,
+    detailPreloading: false,
+    lastDetailLoadedAtMs: 0,
     detailError: null,
     detailReport: null,
     detailTab: 'conversations', // 'conversations' | 'models' | 'advice'
@@ -182,19 +185,24 @@
             });
 
             if (advice && advice.shouldPrompt) {
-              const target = advisor.resolveRecommendedModelId(idMap, advice.recommendedBaseModel, advice.recommendedEffort);
-              const canSwitch = Boolean(req.currentModelId && target && target.id !== req.currentModelId);
-              const choice = await showSendGate(advice, canSwitch, target?.label || advice.recommendedLabel);
+              const primaryTarget = advisor.resolveRecommendedModelId(idMap, advice.recommendedBaseModel, advice.recommendedEffort);
+              const canSwitch = Boolean(req.currentModelId && primaryTarget && primaryTarget.id !== req.currentModelId);
+              const gateChoice = await showSendGate(advice, canSwitch, primaryTarget?.label || advice.recommendedLabel);
+              const act = typeof gateChoice === 'object' && gateChoice ? gateChoice.action : gateChoice;
 
-              if (choice === 'cancel') {
-                throw new DOMException('已取消送出（省量建議）', 'AbortError');
+              if (act === 'cancel') {
+                throw new DOMException('已取消送出（模型建議）', 'AbortError');
               }
-              if (choice === 'switch' && canSwitch) {
-                const rewritten = advisor.rewriteModelInBody(bodyObj, req.currentModelId, target.id);
+              if (act === 'switch' && canSwitch) {
+                const opt = (typeof gateChoice === 'object' && gateChoice?.option) || null;
+                const chosenTarget = opt
+                  ? (advisor.resolveRecommendedModelId(idMap, opt.baseModel, opt.effort) || primaryTarget)
+                  : primaryTarget;
+                const rewritten = advisor.rewriteModelInBody(bodyObj, req.currentModelId, chosenTarget.id);
                 if (rewritten.replaced > 0) {
                   finalArgs = buildSendArgs(args, info, JSON.stringify(rewritten.body));
                 }
-              } else if (choice === 'keep') {
+              } else if (act === 'keep') {
                 state.gateKeepUntil[keepKey] = Date.now() + 30 * 60 * 1000;
               }
             }
@@ -250,6 +258,7 @@
         state.turnFollowupTimer = null;
         if (document.hidden) return;
         refreshSnapshot({ force: false, trigger: 'post_turn_idle' });
+        loadConversationUsage({ force: false, silent: true, trigger: 'post_turn_idle' });
       }, 3000);
     };
     state.turnFollowupTimer = setTimeout(pollUntilIdle, 18000);
@@ -573,13 +582,18 @@
     ev.stopImmediatePropagation();
 
     const hasTrigger = Boolean(findModelTriggerEl(composerEl));
-    const choice = await showSendGate(advice, hasTrigger, advice.recommendedLabel, 'dom');
+    const gateChoice = await showSendGate(advice, hasTrigger, advice.recommendedLabel, 'dom');
+    const act = typeof gateChoice === 'object' && gateChoice ? gateChoice.action : gateChoice;
 
-    if (choice === 'cancel') {
+    if (act === 'cancel') {
       return;
     }
-    if (choice === 'switch' && hasTrigger) {
-      const switched = await switchHostModelViaDom(composerEl, advice.recommendedBaseModel, advice.recommendedEffort);
+    if (act === 'switch' && hasTrigger) {
+      const chosenOpt = (typeof gateChoice === 'object' && gateChoice?.option) || {
+        baseModel: advice.recommendedBaseModel,
+        effort: advice.recommendedEffort
+      };
+      const switched = await switchHostModelViaDom(composerEl, chosenOpt.baseModel, chosenOpt.effort);
       if (switched) {
         triggerComposerSend(composerEl, sendBtnFallback);
       } else {
@@ -589,8 +603,8 @@
       }
       return;
     }
-    // choice === 'keep'（或 disable）
-    if (choice === 'keep') {
+    // act === 'keep'（或 disable）
+    if (act === 'keep') {
       state.gateKeepUntil[keepKey] = Date.now() + 30 * 60 * 1000;
     }
     triggerComposerSend(composerEl, sendBtnFallback);
@@ -650,6 +664,9 @@
   async function updatePrefs(patch) {
     state.prefs = { ...state.prefs, ...patch };
     restartAutoRefreshTimer();
+    if (patch && Number(patch.autoRefreshMinutes) > 0 && !state.detailReport) {
+      loadConversationUsage({ force: false, silent: true, trigger: 'pref_enable_preload' });
+    }
     renderAll();
     const api = window.agyQuotaMonitor;
     if (api && typeof api.savePrefs === 'function') {
@@ -696,30 +713,43 @@
   }
 
   async function loadConversationUsage(options = {}) {
+    const silent = options.silent === true;
+    const force = options.force === true;
     const api = window.agyQuotaMonitor;
     if (!api || typeof api.getConversationUsage !== 'function') {
-      state.detailError = '目前版本尚未啟用詳細統計介面，請重新點兩下桌面修復捷徑更新。';
-      renderDetailModal();
+      if (!silent) {
+        state.detailError = '目前版本尚未啟用詳細統計介面，請重新點兩下桌面修復捷徑更新。';
+        renderDetailModal();
+      }
       return;
     }
-    if (state.detailLoading) return;
-    state.detailLoading = true;
-    state.detailError = null;
-    renderDetailModal();
+    if (state.detailLoading || (state.detailPreloading && !force)) return;
+
+    if (silent) {
+      state.detailPreloading = true;
+    } else {
+      state.detailLoading = true;
+      state.detailError = null;
+      if (state.detailOpen) renderDetailModal();
+    }
 
     try {
-      const res = await api.getConversationUsage({ force: options.force === true });
+      const res = await api.getConversationUsage({ force });
       if (res && res.ok) {
         state.detailReport = res;
+        state.lastDetailLoadedAtMs = Date.now();
         state.detailError = null;
-      } else {
+      } else if (!silent || !state.detailReport) {
         state.detailError = res?.error || '無法讀取對話用量明細';
       }
     } catch (err) {
-      state.detailError = err?.message || '讀取對話用量明細發生錯誤';
+      if (!silent || !state.detailReport) {
+        state.detailError = err?.message || '讀取對話用量明細發生錯誤';
+      }
     } finally {
       state.detailLoading = false;
-      renderDetailModal();
+      state.detailPreloading = false;
+      if (state.detailOpen) renderDetailModal();
     }
   }
 
@@ -733,6 +763,8 @@
     state.autoTimer = setInterval(() => {
       if (document.hidden) return;
       refreshSnapshot({ force: false, trigger: 'interval' });
+      // 隨自動同步頻率（1 / 5 / 10 分）在背景靜默預載對話詳細明細（純唯讀增量快取・零配額消耗，點開秒開免等待）
+      loadConversationUsage({ force: false, silent: true, trigger: 'interval' });
     }, mins * 60 * 1000);
   }
 
@@ -1671,6 +1703,7 @@
     }
     .advice-card.high_saving { border-color: rgba(251, 191, 36, 0.38); }
     .advice-card.medium_saving { border-color: rgba(96, 165, 250, 0.34); }
+    .advice-card.upgrade_fit, .advice-card.cross_fit { border-color: rgba(167, 139, 250, 0.42); }
     .advice-head {
       display: flex;
       align-items: flex-start;
@@ -1688,6 +1721,8 @@
     .prio-pill.high_saving { background: rgba(251, 191, 36, 0.16); color: var(--warn); border: 1px solid rgba(251, 191, 36, 0.36); }
     .prio-pill.medium_saving { background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent-border); }
     .prio-pill.light_opt { background: rgba(52, 211, 153, 0.14); color: var(--ok); border: 1px solid rgba(52, 211, 153, 0.30); }
+    .prio-pill.upgrade_fit, .prio-pill.cross_fit { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; border: 1px solid rgba(167, 139, 250, 0.38); }
+    :host([data-theme="light"]) .prio-pill.upgrade_fit, :host([data-theme="light"]) .prio-pill.cross_fit { background: rgba(124, 58, 237, 0.11); color: #6d28d9; border-color: rgba(124, 58, 237, 0.32); }
     .prio-pill.optimal { background: var(--btn-bg); color: var(--muted); border: 1px solid var(--border); }
     .switch-box {
       display: flex;
@@ -1729,6 +1764,8 @@
       gap: 6px;
       flex-wrap: wrap;
     }
+    .inline-advice-tag.upgrade { color: #c4b5fd; }
+    :host([data-theme="light"]) .inline-advice-tag.upgrade { color: #6d28d9; }
     .inline-advice-tag.ok { color: var(--muted); }
     .quota-delta-row {
       margin-top: 6px;
@@ -1771,7 +1808,7 @@
     }
     .gate-backdrop.open { display: flex; }
     .gate-box {
-      width: 460px;
+      width: 490px;
       max-width: 100%;
       background: var(--modal-bg);
       border: 1px solid var(--border);
@@ -1784,17 +1821,52 @@
     .gate-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
     .gate-title { font-size: 14.5px; font-weight: 800; }
     .gate-note { margin-top: 10px; font-size: 11px; color: var(--muted); line-height: 1.5; }
-    .gate-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 12px; }
+    .gate-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 11px; }
+    .gate-opt-btn {
+      all: unset;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+    }
+    .gate-opt-btn:hover { background: var(--btn-hover); border-color: rgba(148, 163, 184, 0.40); }
+    .gate-opt-btn:active { transform: scale(0.99); }
+    .gate-opt-btn.primary { background: var(--accent-bg); border-color: var(--accent-border); }
+    .gate-opt-btn.primary.upgrade { background: rgba(52, 211, 153, 0.13); border-color: rgba(52, 211, 153, 0.38); }
+    .gate-opt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; flex-wrap: wrap; }
+    .gate-opt-main { font-size: 12.5px; font-weight: 700; color: var(--fg); }
+    .gate-opt-btn.primary .gate-opt-main { color: var(--accent); font-weight: 800; }
+    .gate-opt-btn.primary.upgrade .gate-opt-main { color: var(--ok); }
+    .gate-opt-tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--btn-bg);
+      border: 1px solid var(--border);
+      color: var(--fg2);
+      white-space: nowrap;
+    }
+    .gate-opt-sub { font-size: 11px; color: var(--muted); }
+    .gate-sec-row { display: flex; gap: 7px; margin-top: 2px; }
     .gate-btn {
       all: unset;
       box-sizing: border-box;
+      flex: 1;
       text-align: center;
-      padding: 9px 12px;
+      padding: 8px 10px;
       border-radius: 9px;
       background: var(--btn-bg);
       border: 1px solid var(--border);
       color: var(--fg);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
     }
@@ -1947,10 +2019,23 @@
   function showSendGate(advice, canSwitch, targetLabel, mode = 'fetch') {
     return new Promise(resolve => {
       ensureDomCreated();
-      if (state.gateResolve) { try { state.gateResolve('keep'); } catch { } }
+      if (state.gateResolve) { try { state.gateResolve({ action: 'keep' }); } catch { } }
       state.gateOpen = true;
       state.panelOpen = false;
       if (panelEl) panelEl.classList.remove('open');
+
+      const normalizedOpts = Array.isArray(advice?.options) && advice.options.length > 0
+        ? advice.options
+        : [{
+          label: targetLabel || advice.recommendedLabel,
+          baseModel: advice.recommendedBaseModel,
+          effort: advice.recommendedEffort,
+          tag: advice.savingPct > 0 ? `預估省 ~${advice.savingPct}%` : '推薦首選',
+          reasonShort: '',
+          savingPct: advice.savingPct || 0
+        }];
+      state.gateOptions = normalizedOpts;
+
       state.gateResolve = choice => {
         state.gateOpen = false;
         state.gateResolve = null;
@@ -1958,43 +2043,79 @@
         syncNativeOverlayZOrder();
         resolve(choice);
       };
-      renderSendGate(advice, canSwitch, targetLabel, mode);
+      renderSendGate(advice, canSwitch, normalizedOpts, mode);
       if (gateBackdropEl) gateBackdropEl.classList.add('open');
       syncNativeOverlayZOrder();
     });
   }
 
-  function renderSendGate(advice, canSwitch, targetLabel, mode = 'fetch') {
+  function renderSendGate(advice, canSwitch, optionsList, mode = 'fetch') {
     if (!gateBoxEl) return;
     syncTheme();
-    const sevText = advice.severity === 'critical' ? '配額即將用盡' : (advice.severity === 'warn' ? '配額偏低' : '省量建議');
+    const dir = advice.direction || 'downgrade';
+    const isUpgrade = dir === 'upgrade';
+    const isCross = dir === 'cross_model';
+    const titleIcon = isUpgrade ? '🚀' : (isCross ? '🎯' : '💡');
+    const titleText = isUpgrade
+      ? '送出前模型建議（建議升檔提質）'
+      : (isCross ? '送出前模型建議（更適配模型選項）' : '送出前模型建議（省量降檔選項）');
+    const badgeText = advice.badgeLabel || (
+      advice.savingPct > 0
+        ? `省量建議 · 預估可省約 ${advice.savingPct}%`
+        : '智慧模型適配建議'
+    );
     const noteText = canSwitch
       ? (mode === 'dom'
-        ? '點擊「改用建議模型送出」會自動為您切換對話框的模型選單後立即送出。'
-        : '「改用建議模型送出」僅套用在這一則訊息；若要長期改用，請在對話框的模型選單切換。')
-      : '無法自動切換模型，請取消後至對話框的模型選單手動切換，再重新送出。';
+        ? '點選任一建議方案即自動為您切換對話框的模型／思考強度並立即送出：'
+        : '點選建議方案將套用至本則訊息送出：')
+      : '無法自動切換選單，請點「取消」後於對話框模型選單手動切換再送出。';
+
+    const optionsHtml = canSwitch
+      ? optionsList.map((opt, idx) => {
+        const isPrimary = idx === 0;
+        const icon = isPrimary ? (isUpgrade ? '🚀' : '✅') : '✨';
+        const tagParts = [];
+        if (opt.tag) tagParts.push(opt.tag);
+        if (opt.savingPct > 0 && (!opt.tag || !opt.tag.includes('%'))) tagParts.push(`估省 ~${opt.savingPct}%`);
+        const tagText = tagParts.join(' · ');
+        const subParts = [];
+        if (opt.reasonShort) subParts.push(opt.reasonShort);
+        if (typeof opt.remainingPct === 'number') subParts.push(`目前池剩餘 ${opt.remainingPct}%`);
+        return `
+          <button type="button" class="gate-opt-btn ${isPrimary ? 'primary' : 'alt'} ${isUpgrade ? 'upgrade' : ''}" data-gaction="switch-opt" data-opt-idx="${idx}">
+            <div class="gate-opt-top">
+              <span class="gate-opt-main">${icon} 改用 ${escHtml(opt.label)} 並送出</span>
+              ${tagText ? `<span class="gate-opt-tag">${escHtml(tagText)}</span>` : ''}
+            </div>
+            ${subParts.length ? `<div class="gate-opt-sub">${escHtml(subParts.join(' · '))}</div>` : ''}
+          </button>
+        `;
+      }).join('')
+      : '';
+
     gateBoxEl.innerHTML = `
       <div class="gate-hdr">
-        <span class="gate-title">💡 送出前省量檢查</span>
-        <span class="prio-pill ${escHtml(advice.status)}">${escHtml(sevText)} · 預估可省約 ${advice.savingPct}%</span>
+        <span class="gate-title">${titleIcon} ${escHtml(titleText)}</span>
+        <span class="prio-pill ${escHtml(advice.status)}">${escHtml(badgeText)}</span>
       </div>
       <div class="switch-box" style="margin:10px 0">
-        <span>目前：</span><span class="model-from">${escHtml(advice.currentLabel)}</span>
+        <span>目前選用：</span><span class="model-from">${escHtml(advice.currentLabel)}</span>
         <span class="model-arrow">➜</span>
-        <span>建議：</span><span class="model-to">${escHtml(targetLabel || advice.recommendedLabel)}</span>
-        ${advice.alternativeLabel ? `<span class="model-alt">（備選：${escHtml(advice.alternativeLabel)}）</span>` : ''}
+        <span>首選建議：</span><span class="model-to">${escHtml(optionsList[0]?.label || advice.recommendedLabel)}</span>
       </div>
       <div class="advice-reasons">${advice.reasons.map(r => `<div>• ${escHtml(r)}</div>`).join('')}</div>
       ${advice.contextTip ? `<div class="context-tip" style="margin-top:8px">⚠️ ${escHtml(advice.contextTip)}</div>` : ''}
       <div class="gate-note">${escHtml(noteText)}</div>
       <div class="gate-actions">
-        ${canSwitch ? `<button type="button" class="gate-btn primary" data-gaction="switch">✅ 改用 ${escHtml(targetLabel || advice.recommendedLabel)} 並送出</button>` : ''}
-        <button type="button" class="gate-btn" data-gaction="keep">照原模型送出</button>
-        <button type="button" class="gate-btn" data-gaction="cancel">取消（不送出）</button>
+        ${optionsHtml}
+        <div class="gate-sec-row">
+          <button type="button" class="gate-btn" data-gaction="keep">照原模型送出</button>
+          <button type="button" class="gate-btn" data-gaction="cancel">取消（不送出）</button>
+        </div>
       </div>
       <div class="gate-foot">
-        <button type="button" class="pin-btn" data-gaction="disable">不再提醒（可於面板重新開啟）</button>
-        <span>照原模型送出後 30 分鐘內不再重複詢問（同對話同模型）</span>
+        <button type="button" class="pin-btn" data-gaction="disable">關閉送出前建議（可於面板重開）</button>
+        <span>照原模型送出後 30 分鐘內同對話不重複詢問</span>
       </div>
     `;
   }
@@ -2006,10 +2127,16 @@
     const act = el.getAttribute('data-gaction');
     if (act === 'disable') {
       updatePrefs({ preSendAdvice: false });
-      state.gateResolve('keep');
+      state.gateResolve({ action: 'keep' });
       return;
     }
-    state.gateResolve(act === 'switch' ? 'switch' : (act === 'cancel' ? 'cancel' : 'keep'));
+    if (act === 'switch-opt' || act === 'switch') {
+      const idx = Number(el.getAttribute('data-opt-idx') || 0);
+      const opt = state.gateOptions[idx] || state.gateOptions[0] || null;
+      state.gateResolve({ action: 'switch', option: opt });
+      return;
+    }
+    state.gateResolve({ action: act === 'cancel' ? 'cancel' : 'keep' });
   }
 
   function togglePanel(forceOpen) {
@@ -2034,15 +2161,18 @@
     state.detailOpen = true;
     if (modalBackdropEl) modalBackdropEl.classList.add('open');
     syncNativeOverlayZOrder();
+    // 若已隨自動同步背景預先載入，直接 0 毫秒秒開顯示！僅在尚未預載或距上次同步超過 20 秒時靜默增量檢查
     renderDetailModal();
-    // 若尚未取得現行版本模型清單，順手補查一次唯讀配額快照以供建議引擎鎖定現行可用模型
     if (!state.snapshot) {
       refreshSnapshot({ force: false, trigger: 'detail_open' }).then(() => {
         if (state.detailOpen) renderDetailModal();
       });
     }
-    // 打開時即時做增量唯讀查詢（未變更的歷史對話秒讀快取，只查新變動對話）
-    loadConversationUsage({ force: false });
+    if (!state.detailReport) {
+      loadConversationUsage({ force: false, silent: false, trigger: 'detail_open_cold' });
+    } else if ((Date.now() - state.lastDetailLoadedAtMs) > 20000) {
+      loadConversationUsage({ force: false, silent: true, trigger: 'detail_open_delta' });
+    }
   }
 
   function closeDetailModal() {
@@ -2265,7 +2395,7 @@
           </div>
         </div>
         <div class="pref-row">
-          <span>送出前省量檢查</span>
+          <span>送出前智慧模型建議</span>
           <div class="seg">
             <button type="button" class="${state.prefs.preSendAdvice !== false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="on">開啟</button>
             <button type="button" class="${state.prefs.preSendAdvice === false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="off">關閉</button>
@@ -2287,7 +2417,7 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.6.0')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.7.0')}</span>
       </div>
     `;
   }
@@ -2465,10 +2595,10 @@
         <div class="tab-row">
           <div class="seg">
             <button type="button" class="${state.detailTab === 'conversations' ? 'on' : ''}" data-maction="tab" data-val="conversations">💬 每個對話明細 (${data.conversations.length})</button>
-            <button type="button" class="${state.detailTab === 'advice' ? 'on' : ''}" data-maction="tab" data-val="advice">💡 模型省量建議 (${data.adviceReport ? data.adviceReport.actionableCount : 0})</button>
+            <button type="button" class="${state.detailTab === 'advice' ? 'on' : ''}" data-maction="tab" data-val="advice">💡 智慧模型建議 (${data.adviceReport ? data.adviceReport.actionableCount : 0})</button>
             <button type="button" class="${state.detailTab === 'models' ? 'on' : ''}" data-maction="tab" data-val="models">🤖 依模型統計 (${data.byModel.length})</button>
           </div>
-          ${state.detailLoading ? '<span style="font-size:11px;color:var(--muted)">增量同步中...</span>' : ''}
+          ${(state.detailLoading || state.detailPreloading) ? '<span style="font-size:11px;color:var(--muted)">背景增量同步中...</span>' : ''}
         </div>
       `;
 
@@ -2481,8 +2611,11 @@
             const barPct = Math.max(2, Math.round(((c.totalTokens || 0) / maxTok) * 100));
             const expanded = state.expandedConvIds.has(c.cascadeId);
             const adv = data.adviceReport?.byId?.[c.cascadeId] || null;
+            const isUpgradeAdv = adv && adv.status === 'upgrade_fit';
             const inlineAdvHtml = adv && adv.status !== 'optimal'
-              ? `<div class="inline-advice-tag"><span>💡 建議改用 <b>${escHtml(adv.recommendedLabel)}</b>${adv.alternativeLabel ? `（或 ${escHtml(adv.alternativeLabel)}）` : ''}</span><span>估省 ~${adv.savingPct}%</span></div>`
+              ? (isUpgradeAdv
+                ? `<div class="inline-advice-tag upgrade"><span>🚀 建議改用 <b>${escHtml(adv.recommendedLabel)}</b>${adv.alternativeLabel ? `（或 ${escHtml(adv.alternativeLabel)}）` : ''}</span><span>${escHtml(adv.priorityLabel)}</span></div>`
+                : `<div class="inline-advice-tag"><span>💡 建議改用 <b>${escHtml(adv.recommendedLabel)}</b>${adv.alternativeLabel ? `（或 ${escHtml(adv.alternativeLabel)}）` : ''}</span><span>估省 ~${adv.savingPct}%</span></div>`)
               : '';
             const expandedReasonHtml = expanded && adv
               ? `<div class="advice-reasons" style="margin-top:6px">${adv.reasons.map(r => `<div>• ${escHtml(r)}</div>`).join('')}${adv.contextTip ? `<div class="context-tip">⚠️ ${escHtml(adv.contextTip)}</div>` : ''}</div>`
@@ -2567,10 +2700,13 @@
           const displayItems = state.adviceShowOptimal
             ? [...advRep.actionable, ...advRep.optimal]
             : advRep.actionable;
+          const fitBreakdownText = advRep.upgradeFitCount > 0
+            ? `（含 ${advRep.savingActionableCount || 0} 個省量降檔・${advRep.upgradeFitCount} 個升檔／適配）`
+            : '';
           bodyHtml += `
             <div class="advice-hero">
               <div class="advice-hero-top">
-                <span class="advice-hero-title">💡 依據過往 ${advRep.analyzedCount} 個對話分析：發現 ${advRep.actionableCount} 個可優化省量對話</span>
+                <span class="advice-hero-title">💡 依據過往 ${advRep.analyzedCount} 個對話分析：發現 ${advRep.actionableCount} 個可優化對話${escHtml(fitBreakdownText)}</span>
                 <span class="advice-hero-saving">預估可省約 ${advRep.totalSavingPct}%（≈ ${escHtml(fmtTwd(advRep.totalSavingsTwd))} / ${escHtml(fmtUsd(advRep.totalSavingsUsd))}）</span>
               </div>
               <ul class="strategy-list">
@@ -2591,14 +2727,23 @@
           } else {
             bodyHtml += `<div class="conv-list">${displayItems.map(a => {
               const isOpt = a.status === 'optimal';
+              const isUp = a.status === 'upgrade_fit';
+              const extraOpts = Array.isArray(a.options) && a.options.length > 1
+                ? a.options.slice(1).map(o => o.label).join(' ／ ')
+                : a.alternativeLabel;
               const switchHtml = isOpt
-                ? `<div class="switch-box"><span>目前維持：</span><span class="model-to">${escHtml(a.currentLabel)}</span><span class="model-alt">（配置合適，無須降檔）</span></div>`
+                ? `<div class="switch-box"><span>目前維持：</span><span class="model-to">${escHtml(a.currentLabel)}</span><span class="model-alt">（配置合適，無須調整）</span></div>`
                 : `<div class="switch-box">
                      <span>目前：</span><span class="model-from">${escHtml(a.currentLabel)}</span>
                      <span class="model-arrow">➜</span>
-                     <span>建議：</span><span class="model-to">${escHtml(a.recommendedLabel)}</span>
-                     ${a.alternativeLabel ? `<span class="model-alt">（備選：${escHtml(a.alternativeLabel)}）</span>` : ''}
+                     <span>建議首選：</span><span class="model-to">${escHtml(a.recommendedLabel)}</span>
+                     ${extraOpts ? `<span class="model-alt">（其他建議選項：${escHtml(extraOpts)}）</span>` : ''}
                    </div>`;
+              const benefitHtml = isOpt
+                ? ''
+                : (isUp
+                  ? `<div class="conv-cost" style="margin-top:4px;color:var(--accent)">提升推理品質・減少重試</div>`
+                  : `<div class="conv-cost" style="margin-top:4px">估省 ~${a.savingPct}%（${escHtml(fmtTwd(a.estimatedSavingsTwd))}）</div>`);
               return `
                 <div class="advice-card ${escHtml(a.status)}">
                   <div class="advice-head">
@@ -2614,7 +2759,7 @@
                     </div>
                     <div class="conv-right">
                       <span class="prio-pill ${escHtml(a.status)}">${escHtml(a.priorityLabel)}</span>
-                      ${!isOpt ? `<div class="conv-cost" style="margin-top:4px">估省 ~${a.savingPct}%（${escHtml(fmtTwd(a.estimatedSavingsTwd))}）</div>` : ''}
+                      ${benefitHtml}
                     </div>
                   </div>
                   ${switchHtml}
@@ -2708,6 +2853,7 @@
       openDetailModal();
     } else if (action === 'refresh') {
       refreshSnapshot({ force: true, trigger: 'manual' });
+      loadConversationUsage({ force: false, silent: true, trigger: 'manual_panel_refresh' });
     } else if (action === 'pin') {
       const pool = btn.getAttribute('data-pool') || 'auto';
       const next = state.prefs.pinnedPoolKey === pool ? 'auto' : pool;
@@ -2786,7 +2932,7 @@
 
     document.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') {
-        if (state.gateOpen && state.gateResolve) state.gateResolve('cancel');
+        if (state.gateOpen && state.gateResolve) state.gateResolve({ action: 'cancel' });
         else if (state.detailOpen) closeDetailModal();
         else if (state.panelOpen) togglePanel(false);
       }
@@ -2850,6 +2996,13 @@
         refreshSnapshot({ force: false, trigger: 'startup' });
       }
     }, 1500);
+
+    // 啟動後 3.2 秒於背景靜默預先載入一次詳細資料明細（純唯讀增量快取・零配額消耗，確保首次點開「詳細資料」即 0 毫秒秒開）
+    setTimeout(() => {
+      if (!state.detailReport) {
+        loadConversationUsage({ force: false, silent: true, trigger: 'startup_preload' });
+      }
+    }, 3200);
   }
 
   bootstrap();

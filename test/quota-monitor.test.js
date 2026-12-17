@@ -889,3 +889,199 @@ test('quota-ledger 精準追蹤各對話從幾%扣到幾%、串接連續扣減�
     fs.rmSync(tmpArch, { recursive: true, force: true });
   }
 });
+
+test('雙向智慧模型建議 (v1.7.0)：複雜任務升檔、跨模型強項／配額池分流與多選項輸出（絕不推薦 0% 耗盡池）', () => {
+  const liveModels = [
+    { productLabel: 'Gemini 4 Neon', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0.85, noPermission: false },
+    { productLabel: 'Gemini 4 Carbon', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0.85, noPermission: false },
+    { productLabel: 'Gemini 4 Hydrogen', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0.85, noPermission: false },
+    { productLabel: 'Orchestrator', efforts: [], remainingFraction: 0.85, noPermission: false },
+    { productLabel: 'Claude Sonnet 5.5', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0.90, noPermission: false },
+    { productLabel: 'Claude Opus 5.5', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0, isExhausted: true, noPermission: false }
+  ];
+
+  // 1. 品質升檔：目前在輕量模型 Carbon (Low)，卻送出複雜架構＋Stack Trace 除錯 -> 建議升檔並提供多個選項，且排除已耗盡的 Opus
+  const up = advisor.analyzePreSendRecommendation({
+    promptText: '請診斷這個底層核心架構的 race condition 與 memory leak 根因，並設計完整重構方案：\nTypeError: Cannot read properties of undefined\n    at PoolManager.acquire (core.js:142:19)',
+    currentLabel: 'Gemini 4 Carbon (Low)',
+    liveModels
+  });
+  assert.equal(up.shouldPrompt, true);
+  assert.equal(up.direction, 'upgrade');
+  assert.equal(up.savingPct, 0);
+  assert.ok(up.options.length >= 2, '應提供至少 2 個可一鍵切換的升檔／跨模型選項');
+  assert.equal(up.options[0].baseModel, 'Gemini 4 Neon');
+  assert.equal(up.options[0].effort, 'High');
+  assert.ok(up.options.some(o => o.baseModel === 'Claude Sonnet 5.5'), '應同時提供跨模型強項備選');
+  assert.ok(up.options.every(o => o.baseModel !== 'Claude Opus 5.5'), '絕不可推薦 remainingFraction=0 已耗盡的模型');
+
+  // 2. 主力模型但停在 Low 思考強度處理重構任務 -> 建議調高至 High
+  const upEffort = advisor.analyzePreSendRecommendation({
+    promptText: '請針對整個系統進行跨模組安全性診斷與架構遷移規劃',
+    currentLabel: 'Gemini 4 Neon (Low)',
+    liveModels
+  });
+  assert.equal(upEffort.shouldPrompt, true);
+  assert.equal(upEffort.direction, 'upgrade');
+  assert.equal(upEffort.recommendedLabel, 'Gemini 4 Neon (High)');
+
+  // 3. 領域跨模型適配：目前在 Carbon (Medium)，處理前端設計系統／元件庫與 Code Review -> 首選推薦前端強項 Claude Sonnet 5.5 + 備選 Gemini 4 Neon
+  const uiFit = advisor.analyzePreSendRecommendation({
+    promptText: '請幫我設計一套高質感的 RWD 前端設計系統與元件庫互動體驗，並進行完整程式碼審查 Code Review',
+    currentLabel: 'Gemini 4 Carbon (Medium)',
+    liveModels
+  });
+  assert.equal(uiFit.shouldPrompt, true);
+  assert.equal(uiFit.direction, 'cross_model');
+  assert.equal(uiFit.options[0].baseModel, 'Claude Sonnet 5.5');
+  assert.ok(uiFit.options.some(o => o.baseModel === 'Gemini 4 Neon'));
+
+  // 4. 跨池配額分流：目前 Gemini 池僅剩 10%，而 Claude Sonnet 5.5 池還有 90%，送出重度架構任務時主動建議分流至 Claude
+  const lowGeminiModels = liveModels.map(m =>
+    m.productLabel.startsWith('Gemini') ? { ...m, remainingFraction: 0.10 } : m
+  );
+  const poolDivert = advisor.analyzePreSendRecommendation({
+    promptText: '請幫我重構這套後端微服務權限驗證架構並排查潛在漏洞',
+    currentLabel: 'Gemini 4 Neon (High)',
+    liveModels: lowGeminiModels,
+    remainingFraction: 0.10
+  });
+  assert.equal(poolDivert.shouldPrompt, true);
+  assert.equal(poolDivert.direction, 'cross_model');
+  assert.equal(poolDivert.recommendedBaseModel, 'Claude Sonnet 5.5');
+
+  // 5. 歷史對話雙向分析：複雜核心架構對話卻在 Carbon (Low) 來回呼叫 25 次 -> 智慧模型建議分頁應標示為 upgrade_fit
+  const underPoweredConv = {
+    cascadeId: 'c-under',
+    title: '核心系統架構重構與 memory leak 診斷',
+    calls: 25,
+    inputTokens: 500000,
+    cacheReadTokens: 2500000,
+    outputTokens: 35000,
+    thinkingTokens: 5000,
+    totalTokens: 3035000,
+    costUsd: 0.95,
+    byModel: [
+      { model: 'Gemini 4 Carbon (Low)', calls: 25, outputTokens: 35000, thinkingTokens: 5000, totalTokens: 3035000, costUsd: 0.95 }
+    ]
+  };
+  const convAdv = advisor.analyzeConversationRecommendation(underPoweredConv, 32, liveModels);
+  assert.equal(convAdv.status, 'upgrade_fit');
+  assert.equal(convAdv.direction, 'upgrade');
+  assert.equal(convAdv.recommendedBaseModel, 'Gemini 4 Neon');
+  assert.ok(convAdv.options.length >= 2);
+});
+
+test('詳細資料背景預載與增量快取 (v1.7.0)：SQLite mtime 未變動秒速跳過、主行程 20 秒記憶體快取生效', async () => {
+  monitorMain.resetCacheForTest();
+  const sqlite = (() => {
+    try { return require('node:sqlite'); } catch { return null; }
+  })();
+  const tmpAgy = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-preload-db-'));
+  const tmpState = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-qb-preload-state-'));
+
+  try {
+    if (sqlite && typeof sqlite.DatabaseSync === 'function') {
+      const convDir = path.join(tmpAgy, 'conversations');
+      fs.mkdirSync(convDir, { recursive: true });
+      const sumDb = new sqlite.DatabaseSync(path.join(tmpAgy, 'conversation_summaries.db'));
+      sumDb.exec(`
+        CREATE TABLE conversation_summaries (
+          conversation_id TEXT PRIMARY KEY,
+          title TEXT,
+          preview TEXT,
+          step_count INTEGER,
+          last_modified_time TEXT,
+          workspace_uris TEXT,
+          parent_conversation_id TEXT,
+          nesting_depth INTEGER,
+          agent_name TEXT
+        );
+      `);
+      sumDb.prepare(
+        'INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run('cid-preload-1', '預先載入測試對話', '測試預載', 5, '2026-12-17 08:00:00+00:00', '["file:///E:/AI"]', '', 0, '');
+      sumDb.close();
+
+      const cdb = new sqlite.DatabaseSync(path.join(convDir, 'cid-preload-1.db'));
+      cdb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+      // 寫入一筆合法的最小 gen_metadata Protobuf
+      const proto = Buffer.from([0x0a, 0x16, 0x22, 0x06, 0x10, 0xe8, 0x07, 0x18, 0x64, 0xaa, 0x01, 0x0d, ...Buffer.from('Gemini 4 Neon')]);
+      cdb.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(0, proto);
+      cdb.close();
+
+      // 第 1 次掃描：應讀取 1 個 .db 並寫入 dbMtimeMs
+      const s1 = usageRecovery.scanSqliteConversationHistory(tmpAgy);
+      assert.equal(s1.ok, true);
+      assert.equal(s1.scannedDbCount, 1);
+      assert.equal(s1.skippedUnchangedCount, 0);
+      assert.ok(s1.entries['cid-preload-1'].dbMtimeMs > 0);
+
+      // 第 2 次增量預載掃描（帶入 existingEntries）：檔案未變動，應 100% 跳過開檔解碼！
+      const s2 = usageRecovery.scanSqliteConversationHistory(tmpAgy, { existingEntries: s1.entries });
+      assert.equal(s2.ok, true);
+      assert.equal(s2.scannedDbCount, 0);
+      assert.equal(s2.skippedUnchangedCount, 1);
+    }
+
+    // 測試主行程 fetchConversationUsage 20 秒記憶體預載快取（點開詳細資料時 0 RPC 等待直接秒回）
+    let rpcHits = 0;
+    const mockRpc = async (method) => {
+      rpcHits += 1;
+      if (method === 'GetAllCascadeTrajectories') {
+        return {
+          trajectorySummaries: {
+            'cid-mem-1': { summary: '自動同步預載對話', stepCount: 3, lastModifiedTime: '2026-12-17T08:10:00+08:00' }
+          }
+        };
+      }
+      return {
+        generatorMetadata: [
+          { chatModel: { modelDisplayName: 'Gemini 4 Carbon (Medium)', usage: { inputTokens: 5000, cacheReadTokens: 10000, outputTokens: 800 } } }
+        ]
+      };
+    };
+
+    // 背景自動同步預載（t = 0）
+    const p1 = await monitorMain.fetchConversationUsage({
+      rpcCaller: mockRpc,
+      useMemoryCache: true,
+      stateDir: tmpState,
+      antigravityDataDir: null,
+      nowMs: FIXED_NOW
+    });
+    assert.equal(p1.ok, true);
+    assert.equal(Boolean(p1.fromMemoryCache), false);
+    const firstRpcCount = rpcHits;
+    assert.ok(firstRpcCount >= 2);
+
+    // 5 秒後使用者點開「詳細資料」-> 應直接命中記憶體預載快取（0 次新 RPC、0 毫秒等待）
+    const p2 = await monitorMain.fetchConversationUsage({
+      rpcCaller: mockRpc,
+      useMemoryCache: true,
+      stateDir: tmpState,
+      antigravityDataDir: null,
+      nowMs: FIXED_NOW + 5000
+    });
+    assert.equal(p2.ok, true);
+    assert.equal(p2.fromMemoryCache, true);
+    assert.equal(rpcHits, firstRpcCount, '命中預載記憶體快取時不應發出任何額外 RPC');
+
+    // 使用者手動點「↻ 重新整理」(force: true) -> 立即穿透記憶體快取重新同步
+    const p3 = await monitorMain.fetchConversationUsage({
+      rpcCaller: mockRpc,
+      useMemoryCache: true,
+      stateDir: tmpState,
+      antigravityDataDir: null,
+      force: true,
+      nowMs: FIXED_NOW + 6000
+    });
+    assert.equal(p3.ok, true);
+    assert.equal(Boolean(p3.fromMemoryCache), false);
+    assert.ok(rpcHits > firstRpcCount);
+  } finally {
+    monitorMain.resetCacheForTest();
+    fs.rmSync(tmpAgy, { recursive: true, force: true });
+    fs.rmSync(tmpState, { recursive: true, force: true });
+  }
+});
