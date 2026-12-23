@@ -1270,3 +1270,47 @@ test('v1.8.1 apiMode 智慧模型建議：訂閱配額歸零仍正常給出升�
   assert.equal(noCatalogDown.shouldPrompt, true);
   assert.equal(noCatalogDown.direction, 'downgrade');
 });
+
+test('v1.8.4 Base UI 模型切換輔助：解析 Extra 強度、isUsingLocalGeminiApiKey 與 API 模式僅推薦 Gemini 模型', () => {
+  // 1. parseModelSpec 應把 Antigravity v2.41+ 的 "Extra" 強度正確對應為 XHigh
+  const specExtra = advisor.parseModelSpec('Gemini 4 Neon (Extra)');
+  assert.equal(specExtra.baseModel, 'Gemini 4 Neon');
+  assert.equal(specExtra.effort, 'XHigh');
+  assert.equal(specExtra.effortRank, 4);
+
+  // 2. quota-parser 應從 GetUserStatus 正確讀取 isUsingLocalGeminiApiKey
+  const { userStatusRes, quotaSummaryRes } = createSampleResponses();
+  userStatusRes.userStatus.isUsingLocalGeminiApiKey = true;
+  const snap = parser.buildQuotaSnapshot({ userStatusRes, quotaSummaryRes, nowMs: FIXED_NOW });
+  assert.equal(snap.plan.isUsingLocalGeminiApiKey, true);
+
+  // 3. BYOK Gemini API 模式下，即使訂閱清單含有 Claude / Orchestrator，前端精修或複雜任務也只推薦 Gemini 系列模型（選單裡真正看得到的項目）
+  const mixedCatalog = [
+    { productLabel: 'Gemini 4 Neon', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Gemini 4 Carbon', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Gemini 4 Hydrogen', efforts: ['Low', 'Medium', 'High', 'XHigh'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Gemini 3.8 Flash', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0, isExhausted: true, noPermission: false },
+    { productLabel: 'Claude Sonnet 5.5', efforts: ['Low', 'Medium', 'High'], remainingFraction: 0.95, noPermission: false },
+    { productLabel: 'Orchestrator', efforts: [], remainingFraction: 0.8, noPermission: false }
+  ];
+  const apiFrontend = advisor.analyzePreSendRecommendation({
+    promptText: '請幫我做前端架構設計系統、響應式互動體驗與視覺美化的全面程式碼審查與重構',
+    currentLabel: 'Gemini 3.8 Flash (Low)',
+    liveModels: mixedCatalog,
+    apiMode: true
+  });
+  assert.equal(apiFrontend.shouldPrompt, true);
+  assert.ok(apiFrontend.options.length > 0);
+  assert.ok(
+    apiFrontend.options.every(o => o.vendor === 'gemini' && !/claude|orchestrator/i.test(o.baseModel)),
+    `API 模式不應推薦非 Gemini 模型：${JSON.stringify(apiFrontend.options)}`
+  );
+
+  // 4. 確認 renderer 實作已徹底改用 Antigravity v2.41 Base UI 精準選擇器（不再把 model-selector-effort-group-row 濾掉）
+  const rendererSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'quota-monitor-renderer.js'), 'utf8');
+  assert.ok(rendererSrc.includes('model-selector-panel'), '應支援 Base UI model-selector-panel');
+  assert.ok(rendererSrc.includes('model-selector-effort-group-row'), '應支援 Base UI model-selector-effort-group-row');
+  assert.ok(rendererSrc.includes('data-model-base'), '應讀取 data-model-base');
+  assert.ok(rendererSrc.includes('data-model-label'), '應讀取 trigger 的 data-model-label');
+  assert.ok(!rendererSrc.includes("el.matches('[data-testid*=\"effort\"]')"), '絕不可誤濾 model-selector-effort-group-row');
+});

@@ -20,7 +20,7 @@
     root.__AGY_MODEL_ADVISOR__ = api;
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const EFFORT_RE = /\((Low|Medium|High|XHigh|Extra\s*High|Thinking|Fast|Minimal|Standard)\)\s*$/i;
+  const EFFORT_RE = /\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard)\)\s*$/i;
 
   const EFFORT_META = {
     XHigh: { rank: 4, mult: 1.45, label: 'XHigh（極深思考）' },
@@ -38,7 +38,7 @@
 
   function normalizeEffort(raw) {
     const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
-    if (s === 'xhigh' || s === 'extrahigh') return 'XHigh';
+    if (s === 'xhigh' || s === 'extrahigh' || s === 'extra') return 'XHigh';
     if (s === 'high' || s === 'thinking') return 'High';
     if (s === 'medium') return 'Medium';
     if (s === 'low' || s === 'fast' || s === 'minimal') return 'Low';
@@ -746,6 +746,12 @@
 
     const spec = parseModelSpec(currentLabel);
     let catalog = buildLiveCatalog(liveModels);
+    if (apiMode && catalog.length > 0) {
+      const geminiOnly = catalog.filter(c => !c.isOrchestrator && c.spec.vendor === 'gemini');
+      if (geminiOnly.length > 0) {
+        catalog = geminiOnly;
+      }
+    }
     if (catalog.length === 0 && apiMode) {
       catalog = buildLiveCatalog([{
         productLabel: spec.baseModel,

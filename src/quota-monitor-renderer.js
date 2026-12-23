@@ -41,7 +41,7 @@
       apiBillingStartMs: 0
     },
     meta: {
-      toolVersion: '1.8.3',
+      toolVersion: '1.8.4',
       hostVersion: '',
       l10nEnabled: true,
       zeroCostMode: true
@@ -215,7 +215,9 @@
                   // 同步於背景非同步通知對話框模型選單跳轉至建議模型（讓畫面左下角按鈕與實際發送模型一致）
                   try {
                     const comp = document.querySelector('.surface-composer') || document.querySelector('[data-testid="composer"]') || null;
-                    switchHostModelViaDom(comp, chosenTarget.label || advice.recommendedBaseModel, opt?.effort || advice.recommendedEffort).catch(() => {});
+                    const syncBase = opt?.baseModel || advice.recommendedBaseModel || chosenTarget.label;
+                    const syncEffort = opt?.effort || advice.recommendedEffort || '';
+                    switchHostModelViaDom(comp, syncBase, syncEffort).catch(() => {});
                   } catch { }
                 }
               } else if (act === 'keep') {
@@ -247,6 +249,9 @@
         state.snapshot = snap;
         state.lastSource = 'passive';
         state.lastError = null;
+        if (snap.plan?.isUsingLocalGeminiApiKey === true && (state.prefs.apiKeyMode || 'auto') === 'auto') {
+          markApiKeyAutoDetected(true);
+        }
         renderAll();
       }
     } catch { }
@@ -339,12 +344,35 @@
     return false;
   }
 
+  const EFFORT_RANK_MAP = Object.freeze({
+    none: 0,
+    low: 1,
+    medium: 2,
+    high: 3,
+    xhigh: 4,
+    max: 5
+  });
+
+  function canonicalEffortKey(raw) {
+    const s = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+    if (!s || s === 'standard') return '';
+    if (/\bextra\s*high\b|\bxhigh\b|\bx\s*high\b|\bextra\b/i.test(s)) return 'xhigh';
+    if (/\bhigh\b|\bthinking\b/i.test(s)) return 'high';
+    if (/\bmedium\b|\bmed\b/i.test(s)) return 'medium';
+    if (/\blow\b|\bfast\b|\bminimal\b/i.test(s)) return 'low';
+    if (/\bmax\b/i.test(s)) return 'max';
+    if (/\bnone\b|\boff\b/i.test(s)) return 'none';
+    return '';
+  }
+
   function extractEffortFromText(text) {
-    const s = String(text || '');
-    if (/\bextra\s*high\b|\bxhigh\b|\bx\s*high\b/i.test(s)) return 'XHigh';
-    if (/\bhigh\b|\bthinking\b/i.test(s)) return 'High';
-    if (/\bmedium\b/i.test(s)) return 'Medium';
-    if (/\blow\b|\bfast\b|\bminimal\b/i.test(s)) return 'Low';
+    const k = canonicalEffortKey(text);
+    if (k === 'xhigh') return 'XHigh';
+    if (k === 'high') return 'High';
+    if (k === 'medium') return 'Medium';
+    if (k === 'low') return 'Low';
+    if (k === 'max') return 'Max';
+    if (k === 'none') return 'None';
     return '';
   }
 
@@ -373,22 +401,25 @@
         const explicitEffort = extractEffortFromText(
           effortNode?.getAttribute?.('data-effort') || effortNode?.textContent || ''
         );
+        // Antigravity v2.41+ Base UI trigger 直接提供精準 data-model-label（如 "Gemini 4 Neon Extra"）
+        const dataLabel = String(el.getAttribute?.('data-model-label') || '').replace(/\s*·\s*[^·]+$/, '').trim();
+        const labelNode = el.querySelector?.('[data-testid="model-selector-trigger-label"]');
+        const labelText = String(labelNode?.innerText || labelNode?.textContent || el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
         const aria = String(el.getAttribute?.('aria-label') || '');
-        const text = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-        const combined = `${text} ${aria}`.trim();
-        if (!combined) return '';
+        const primary = dataLabel || labelText || aria;
+        if (!primary) return '';
 
-        const effort = explicitEffort || extractEffortFromText(combined);
-        const normComb = parser.normalizeLookup(combined);
+        const effort = explicitEffort || extractEffortFromText(primary) || extractEffortFromText(labelText);
+        const normPrimary = parser.normalizeLookup(primary);
 
         for (const m of known) {
           const normProd = parser.normalizeLookup(m.productLabel);
-          if (normProd && normComb.includes(normProd)) {
+          if (normProd && normPrimary.includes(normProd)) {
             return effort ? `${m.productLabel} (${effort})` : m.productLabel;
           }
         }
         // 若尚未載入 snapshot 或使用 API 模型名稱，仍從文字解析常見系列名
-        const fallbackMatch = combined.match(/(Gemini\s*[\d.]+\s*(?:Neon|Carbon|Hydrogen|Argon|Pro(?:\s*Preview)?|Flash(?:\s*Lite)?|Ultra)|Claude\s*(?:Opus|Sonnet|Haiku)\s*[\d.]+|GPT-OSS(?:\s*\d+[A-Z]*)?|Orchestrator)/i);
+        const fallbackMatch = primary.match(/(Gemini\s*[\d.]+\s*(?:Neon|Carbon|Hydrogen|Argon|Pro(?:\s*Preview)?|Flash(?:\s*Lite)?|Ultra)|Claude\s*(?:Opus|Sonnet|Haiku)\s*[\d.]+|GPT-OSS(?:\s*\d+[A-Z]*)?|Orchestrator)/i);
         if (fallbackMatch) {
           const base = fallbackMatch[1].replace(/\s+/g, ' ').trim();
           return effort ? `${base} (${effort})` : base;
@@ -412,235 +443,459 @@
   }
 
   function effortMatchesElementText(elText, targetEffort) {
+    const want = canonicalEffortKey(targetEffort);
+    if (!want) return false;
+    const got = canonicalEffortKey(elText);
+    if (got) return got === want;
     const t = String(elText || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const eff = String(targetEffort || '').trim().toLowerCase();
-    if (!t || !eff) return false;
-    if (eff === 'xhigh' || eff === 'extra high') return /\bextra\s*high\b|\bxhigh\b/i.test(t);
-    if (eff === 'high') return /\bhigh\b/i.test(t) && !/\bextra\s*high\b|\bxhigh\b/i.test(t);
-    if (eff === 'medium') return /\bmedium\b/i.test(t);
-    if (eff === 'low') return /\blow\b/i.test(t);
-    return t.includes(eff);
+    return Boolean(t && t.includes(want));
+  }
+
+  function isElementVisible(el) {
+    if (!el || el.closest?.(`#${HOST_ID}, #${POPOVER_ID}`)) return false;
+    const r = el.getBoundingClientRect?.();
+    return Boolean(r && r.width > 0 && r.height > 0);
   }
 
   function findVisibleMenuElements(selectors) {
     const out = [];
     for (const el of document.querySelectorAll(selectors)) {
-      if (el.closest(`#${HOST_ID}, #${POPOVER_ID}`)) continue;
-      const r = el.getBoundingClientRect?.();
-      if (r && r.width > 0 && r.height > 0) out.push(el);
+      if (isElementVisible(el)) out.push(el);
     }
     return out;
   }
 
-  function fireRadixSelect(el) {
-    if (!el) return;
-    try {
-      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 20, height: 20 };
-      const clientX = Math.round(rect.left + rect.width / 2);
-      const clientY = Math.round(rect.top + rect.height / 2);
-      const opts = { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window };
-      el.dispatchEvent(new PointerEvent('pointerdown', opts));
-      el.dispatchEvent(new MouseEvent('mousedown', opts));
-      el.dispatchEvent(new PointerEvent('pointerup', { ...opts, buttons: 0 }));
-      el.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
-      el.click();
-    } catch {
-      try { el.click(); } catch { }
-    }
+  function normalizeModelMatchKey(raw) {
+    return String(raw || '')
+      .replace(/\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard|Max|None)\)\s*$/i, '')
+      .replace(/\s*·\s*[^·]+$/, '')
+      .replace(/\s+\b(Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Max|None)\b\s*$/i, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
   }
 
-  function fireRadixHover(el) {
+  function findVisibleModelPanel() {
+    const panels = document.querySelectorAll('[data-testid="model-selector-panel"]');
+    for (const p of panels) {
+      if (isElementVisible(p)) return p;
+    }
+    // 備援：舊版或自訂結構下，尋找內含模型列的 [role="menu"] / [role="listbox"]
+    const menus = document.querySelectorAll('[role="menu"], [role="listbox"]');
+    for (const m of menus) {
+      if (!isElementVisible(m)) continue;
+      if (m.querySelector('[data-testid="model-selector-effort-group-row"], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"]')) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  function findVisibleEffortOptionSpans(rowEl = null) {
+    // 1. 優先透過 Base UI Menu.SubmenuTrigger 的 aria-controls 精準鎖定此列對應之子選單
+    const ctrlId = rowEl?.getAttribute?.('aria-controls');
+    if (ctrlId) {
+      const popup = document.getElementById(ctrlId);
+      if (popup && isElementVisible(popup)) {
+        const scoped = Array.from(popup.querySelectorAll('[data-testid="model-selector-effort-option"]'))
+          .filter(isElementVisible);
+        if (scoped.length > 0) return scoped;
+      }
+    }
+    // 2. 掃描目前掛載並可見的 [data-testid="model-selector-effort-option"]
+    return Array.from(document.querySelectorAll('[data-testid="model-selector-effort-option"]'))
+      .filter(isElementVisible);
+  }
+
+  function getRowDisplayedEffortKey(rowEl) {
+    if (!rowEl) return '';
+    // Antigravity Base UI effort-group-row 結構：
+    // <span data-testid="model-selector-effort-group">Gemini 4 Carbon</span>
+    // <span class="shrink-0 opacity-70 text-sm">Medium</span>
+    const baseSpan = rowEl.querySelector?.('[data-testid="model-selector-effort-group"]');
+    if (baseSpan) {
+      let sib = baseSpan.nextElementSibling;
+      while (sib) {
+        const k = canonicalEffortKey(sib.textContent || '');
+        if (k) return k;
+        sib = sib.nextElementSibling;
+      }
+    }
+    const baseAttr = String(rowEl.getAttribute?.('data-model-base') || '').trim();
+    let txt = String(rowEl.innerText || rowEl.textContent || '').replace(/\s+/g, ' ').trim();
+    if (baseAttr && txt.toLowerCase().startsWith(baseAttr.toLowerCase())) {
+      txt = txt.slice(baseAttr.length).trim();
+    }
+    return canonicalEffortKey(txt);
+  }
+
+  function findMatchingModelRowInPanel(panel, targetBaseModel) {
+    if (!panel) return null;
+    const wantNorm = normalizeModelMatchKey(targetBaseModel);
+    if (!wantNorm) return null;
+    const wantOrchestrator = /\borchestrator\b/i.test(wantNorm);
+    const wantKeyword = (wantNorm.match(/\b(neon|carbon|hydrogen|argon|flash|pro|ultra|opus|sonnet|haiku|orchestrator|gpt)\b/i) || [])[1] || '';
+
+    const rows = Array.from(panel.querySelectorAll(
+      '[data-testid="model-selector-effort-group-row"], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"]'
+    )).filter(el => {
+      if (!isElementVisible(el)) return false;
+      if (el.getAttribute('aria-disabled') === 'true' || el.hasAttribute('disabled') || el.hasAttribute('data-disabled')) return false;
+      const tid = el.getAttribute('data-testid') || '';
+      if (tid === 'model-selector-plan-locked-item' || tid === 'model-selector-manage-api-key') return false;
+      return true;
+    });
+
+    const scored = [];
+    for (const row of rows) {
+      const tid = row.getAttribute('data-testid') || '';
+      const isEffortGroup = tid === 'model-selector-effort-group-row';
+      const rawBase = row.getAttribute('data-model-base')
+        || row.getAttribute('data-model-label')
+        || row.querySelector?.('[data-testid="model-selector-effort-group"], [data-testid="model-selector-row-label-text"]')?.textContent
+        || row.textContent
+        || '';
+      const rowNorm = normalizeModelMatchKey(rawBase);
+      if (!rowNorm) continue;
+      if (!wantOrchestrator && /\borchestrator\b/i.test(rowNorm)) continue;
+
+      let score = 0;
+      if (rowNorm === wantNorm) {
+        score = 1000;
+      } else if (rowNorm.includes(wantNorm) || wantNorm.includes(rowNorm)) {
+        score = 700 - Math.abs(rowNorm.length - wantNorm.length);
+      } else if (wantKeyword && rowNorm.includes(wantKeyword)) {
+        const conflict =
+          (wantKeyword === 'carbon' && /\b(neon|hydrogen|argon)\b/.test(rowNorm)) ||
+          (wantKeyword === 'hydrogen' && /\b(neon|carbon|argon)\b/.test(rowNorm)) ||
+          (wantKeyword === 'neon' && /\b(carbon|hydrogen|argon)\b/.test(rowNorm)) ||
+          (wantKeyword === 'argon' && /\b(neon|carbon|hydrogen)\b/.test(rowNorm)) ||
+          (wantKeyword === 'flash' && /\b(pro|neon|carbon|hydrogen|argon)\b/.test(rowNorm)) ||
+          (wantKeyword === 'pro' && /\b(flash|neon|carbon|hydrogen|argon)\b/.test(rowNorm));
+        if (!conflict) score = 300;
+      }
+
+      if (score > 0) {
+        scored.push({ row, isEffortGroup, rowNorm, rawBase: String(rawBase).trim(), score });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0] || null;
+  }
+
+  function pickBestEffortSpan(spans, wantEffortKey) {
+    if (!Array.isArray(spans) || spans.length === 0) return null;
+    const parsed = spans.map(span => {
+      const attrKey = canonicalEffortKey(span.getAttribute?.('data-effort') || '');
+      const textKey = canonicalEffortKey(span.textContent || '');
+      const effKey = attrKey || textKey;
+      return { span, effKey, rank: EFFORT_RANK_MAP[effKey] ?? 2 };
+    });
+    const exact = parsed.find(p => p.effKey === wantEffortKey);
+    if (exact) return exact;
+    const wantRank = EFFORT_RANK_MAP[wantEffortKey] ?? 2;
+    parsed.sort((a, b) => {
+      const da = Math.abs(a.rank - wantRank);
+      const db = Math.abs(b.rank - wantRank);
+      if (da !== db) return da - db;
+      return a.rank - b.rank;
+    });
+    return parsed[0];
+  }
+
+  function dispatchBaseUiHover(el) {
     if (!el) return;
     try {
-      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 20, height: 20 };
-      const clientX = Math.round(rect.left + rect.width / 2);
-      const clientY = Math.round(rect.top + rect.height / 2);
-      const opts = { bubbles: true, cancelable: true, clientX, clientY, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window };
-      el.dispatchEvent(new PointerEvent('pointerover', opts));
-      el.dispatchEvent(new PointerEvent('pointerenter', { ...opts, bubbles: false }));
-      el.dispatchEvent(new PointerEvent('pointermove', opts));
-      el.dispatchEvent(new MouseEvent('mouseover', opts));
-      el.dispatchEvent(new MouseEvent('mouseenter', { ...opts, bubbles: false }));
-      el.dispatchEvent(new MouseEvent('mousemove', opts));
-      el.focus?.();
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 120, height: 28 };
+      const cx = Math.round(rect.left + rect.width / 2);
+      const cy = Math.round(rect.top + rect.height / 2);
+      const mouseBase = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, view: window, relatedTarget: document.body };
+      const ptrBase = { ...mouseBase, pointerId: 1, pointerType: 'mouse', isPrimary: true };
+      // React 透過 pointerover/mouseover 合成 onPointerEnter/onMouseEnter；Base UI Ytb 同時監聽原生 mouseenter 與 React onMouseMove (restMs: 100)
+      el.dispatchEvent(new PointerEvent('pointerover', ptrBase));
+      el.dispatchEvent(new PointerEvent('pointerenter', { ...ptrBase, bubbles: false }));
+      el.dispatchEvent(new MouseEvent('mouseover', mouseBase));
+      el.dispatchEvent(new MouseEvent('mouseenter', { ...mouseBase, bubbles: false }));
+      el.dispatchEvent(new PointerEvent('pointermove', { ...ptrBase, clientX: cx + 4, movementX: 4, movementY: 0 }));
+      el.dispatchEvent(new MouseEvent('mousemove', { ...mouseBase, clientX: cx + 4, movementX: 4, movementY: 0 }));
+    } catch { }
+  }
+
+  function dispatchBaseUiTouchOpenSubmenu(el) {
+    if (!el) return;
+    try {
+      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 10, top: 10, width: 120, height: 28 };
+      const cx = Math.round(rect.left + rect.width / 2);
+      const cy = Math.round(rect.top + rect.height / 2);
+      // Base UI Menu.SubmenuTrigger (vF with ignoreMouse:true, event:'mousedown') 於 touch pointerdown + mousedown 會直接展開子選單且不觸發 onDesktopClick
+      el.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, cancelable: true, clientX: cx, clientY: cy,
+        button: 0, buttons: 1, pointerId: 2, pointerType: 'touch', isPrimary: true, view: window
+      }));
+      el.dispatchEvent(new MouseEvent('mousedown', {
+        bubbles: true, cancelable: true, clientX: cx, clientY: cy,
+        button: 0, buttons: 1, view: window
+      }));
+    } catch { }
+  }
+
+  async function closeAnyOpenModelMenu(trigger) {
+    try {
+      const panel = findVisibleModelPanel();
+      if (!panel) return;
+      const menuEl = panel.closest?.('[role="menu"]') || panel;
+      menuEl.focus?.();
+      const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true };
+      menuEl.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+      document.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+      await waitMs(90);
+      if (findVisibleModelPanel() && trigger) {
+        trigger.click();
+        await waitMs(90);
+      }
     } catch { }
   }
 
   /**
-   * 透過宿主原生模型選單切換至指定模型與思考強度（完全相容二進位 Protobuf 與 Radix DropdownMenu）
+   * 透過 Antigravity 宿主原生 Base UI 模型選單切換至指定模型與思考強度（v1.8.4 實證精準版）
+   * 支援：
+   * - data-testid="model-selector-trigger" (data-model-label)
+   * - data-testid="model-selector-panel"
+   * - data-testid="model-selector-effort-group-row" (data-model-base) + 右側子選單 [data-testid="model-selector-effort-option"][data-effort]
+   * - data-testid="model-selector-item" / data-testid="model-selector-orchestrator"
    */
   async function switchHostModelViaDom(composerEl, targetBaseModel, targetEffort) {
-    const trigger = findModelTriggerEl(composerEl);
-    if (!trigger) return false;
+    const debug = {
+      at: Date.now(),
+      targetBaseModel: String(targetBaseModel || ''),
+      targetEffort: String(targetEffort || ''),
+      steps: [],
+      ok: false,
+      reason: ''
+    };
+    const finish = (ok, reason) => {
+      debug.ok = Boolean(ok);
+      debug.reason = reason || (ok ? 'switched' : 'failed');
+      try { window.__AGY_LAST_SWITCH_DEBUG__ = debug; } catch { }
+      return Boolean(ok);
+    };
 
-    const normTargetBase = parser.normalizeLookup(targetBaseModel);
-    const wantOrchestrator = /orchestrator/i.test(targetBaseModel);
-    const targetKeyWord = (targetBaseModel.match(/\b(neon|carbon|hydrogen|argon|flash|pro|ultra|opus|sonnet|haiku|orchestrator)\b/i) || [])[1]?.toLowerCase() || '';
+    const trigger = findModelTriggerEl(composerEl);
+    if (!trigger) return finish(false, 'no_trigger');
+    if (trigger.getAttribute?.('aria-disabled') === 'true' || trigger.disabled) {
+      return finish(false, 'trigger_locked');
+    }
+
+    const cleanBase = String(targetBaseModel || '')
+      .replace(/\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard|Max|None)\)\s*$/i, '')
+      .trim();
+    const wantBaseNorm = normalizeModelMatchKey(cleanBase);
+    const wantEffortKey = canonicalEffortKey(targetEffort || extractEffortFromText(targetBaseModel));
+    if (!wantBaseNorm) return finish(false, 'empty_target');
+
+    const matchesTriggerTarget = (expectedEffortKey = wantEffortKey) => {
+      const curSpec = detectActiveModelSpecFromDom(composerEl);
+      const curBaseNorm = normalizeModelMatchKey(curSpec);
+      const curEffKey = canonicalEffortKey(curSpec);
+      const baseOk = Boolean(curBaseNorm && (curBaseNorm === wantBaseNorm || curBaseNorm.includes(wantBaseNorm) || wantBaseNorm.includes(curBaseNorm)));
+      const effOk = !expectedEffortKey || curEffKey === expectedEffortKey;
+      return { baseOk, effOk, curSpec, curBaseNorm, curEffKey };
+    };
 
     try {
-      // 若觸發鈕目前已是目標模型且思考強度相符，直接回傳成功
-      const curSpec = detectActiveModelSpecFromDom(composerEl);
-      const curNorm = parser.normalizeLookup(curSpec);
-      if (curNorm.includes(normTargetBase) && (!targetEffort || targetEffort === 'Standard' || effortMatchesElementText(curSpec, targetEffort))) {
-        return true;
+      // 0. 若觸發鈕目前已是目標模型與目標思考強度，直接回傳成功
+      const before = matchesTriggerTarget(wantEffortKey);
+      debug.before = before.curSpec;
+      if (before.baseOk && before.effOk) {
+        return finish(true, 'already_selected');
       }
 
-      // 1. 以 Radix 相容的 PointerDown + Click 展開模型主選單
-      fireRadixSelect(trigger);
-      let modelItem = null;
-      let primaryMenuWrapper = null;
-
-      for (let attempt = 0; attempt < 15; attempt++) {
-        await waitMs(65);
-        // 僅在已開啟的 Radix Popper 或 Menu 內部尋找模型選項（絕不誤點觸發鈕本身！）
-        const menuRoots = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]'))
-          .filter(r => {
-            if (r.closest(`#${HOST_ID}, #${POPOVER_ID}`)) return false;
-            const rect = r.getBoundingClientRect?.();
-            return rect && rect.width > 0 && rect.height > 0;
-          });
-
-        for (const root of menuRoots) {
-          const items = root.querySelectorAll('[role="menuitem"], [role="menuitemradio"], [role="option"], [data-testid*="model-selector-item"], button, div[tabindex]');
-          for (const el of items) {
-            if (el === trigger || el.contains(trigger) || trigger.contains(el)) continue;
-            if (el.matches('[data-testid*="effort"]') || el.getAttribute('role') === 'menu') continue;
-            const rect = el.getBoundingClientRect?.();
-            if (!rect || rect.width <= 0 || rect.height <= 0) continue;
-
-            const txt = String(el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-            if (!txt || txt.length > 70) continue;
-            const norm = parser.normalizeLookup(txt);
-            if (!wantOrchestrator && norm.includes('orchestrator')) continue;
-
-            const fullMatch = norm.includes(normTargetBase);
-            const keywordMatch = targetKeyWord && norm.includes(targetKeyWord) && (
-              (targetKeyWord === 'carbon' && !norm.includes('neon') && !norm.includes('hydrogen')) ||
-              (targetKeyWord === 'hydrogen' && !norm.includes('neon') && !norm.includes('carbon')) ||
-              (targetKeyWord === 'neon' && !norm.includes('carbon') && !norm.includes('hydrogen')) ||
-              (targetKeyWord === 'argon' && !norm.includes('neon')) ||
-              (targetKeyWord === 'flash' && !norm.includes('pro'))
-            );
-
-            if (fullMatch || keywordMatch) {
-              modelItem = el;
-              primaryMenuWrapper = root.closest?.('[data-radix-popper-content-wrapper]') || root;
-              break;
-            }
-          }
-          if (modelItem) break;
+      // 1. 展開 Base UI 模型選單（先確認是否已開啟；未開則以乾淨原生 click() 展開，避免 mousedown+click 雙重切換）
+      let panel = findVisibleModelPanel();
+      if (!panel) {
+        debug.steps.push('click_trigger_1');
+        trigger.click();
+        for (let i = 0; i < 8; i++) {
+          await waitMs(35);
+          panel = findVisibleModelPanel();
+          if (panel) break;
         }
-        if (modelItem) break;
+      }
+      if (!panel) {
+        // 備援 1：若先前的殘留 pointerdown 讓 Base UI vF 的 p.current 未清零，第一次 click 僅清零，再點一次即可展開
+        debug.steps.push('click_trigger_2');
+        trigger.click();
+        for (let i = 0; i < 7; i++) {
+          await waitMs(35);
+          panel = findVisibleModelPanel();
+          if (panel) break;
+        }
+      }
+      if (!panel) {
+        // 備援 2：發送單純 pointerdown + mousedown（不附加 click）
+        debug.steps.push('mousedown_trigger');
+        const r = trigger.getBoundingClientRect ? trigger.getBoundingClientRect() : { left: 10, top: 10, width: 20, height: 20 };
+        const cx = Math.round(r.left + r.width / 2);
+        const cy = Math.round(r.top + r.height / 2);
+        trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true, view: window }));
+        trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0, buttons: 1, view: window }));
+        for (let i = 0; i < 8; i++) {
+          await waitMs(35);
+          panel = findVisibleModelPanel();
+          if (panel) break;
+        }
       }
 
-      if (!modelItem) {
-        try { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); } catch { }
-        return false;
+      if (!panel) return finish(false, 'panel_not_opened');
+
+      // 若選單剛載入中，稍候列表掛載完成
+      for (let i = 0; i < 12; i++) {
+        if (!panel.querySelector('[data-testid="model-selector-loading"]') &&
+            panel.querySelector('[data-testid="model-selector-effort-group-row"], [data-testid="model-selector-item"], [data-testid="model-selector-orchestrator"]')) {
+          break;
+        }
+        await waitMs(45);
+        panel = findVisibleModelPanel() || panel;
       }
 
-      // 2. 懸停並發送 ArrowRight 展開右側思考強度子選單（Antigravity Radix SubMenu 標準互動）
-      fireRadixHover(modelItem);
-      await waitMs(80);
-      try {
-        modelItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, bubbles: true }));
-      } catch { }
+      // 2. 在 model-selector-panel 中以 data-model-base / data-model-label 精準鎖定目標列
+      const match = findMatchingModelRowInPanel(panel, cleanBase);
+      if (!match) {
+        await closeAnyOpenModelMenu(trigger);
+        return finish(false, 'row_not_found');
+      }
+      debug.matchedRow = match.rawBase;
+      debug.isEffortGroup = match.isEffortGroup;
 
-      let effortClicked = false;
-      const findAndClickEffort = async (maxLoops) => {
-        for (let i = 0; i < maxLoops; i++) {
-          await waitMs(65);
-          // 尋找所有可見的強度選項（優先鎖定不在 primaryMenuWrapper 內的新彈出子選單！）
-          const allPoppers = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper], [role="menu"], [role="listbox"]'))
-            .filter(r => {
-              if (r.closest(`#${HOST_ID}, #${POPOVER_ID}`)) return false;
-              const rect = r.getBoundingClientRect?.();
-              return rect && rect.width > 0 && rect.height > 0;
-            });
+      try { match.row.scrollIntoView?.({ block: 'nearest' }); } catch { }
+      await waitMs(25);
 
-          // 將「非主選單」的子選單放前面優先掃描
-          allPoppers.sort((a, b) => {
-            const aIsSub = primaryMenuWrapper && !primaryMenuWrapper.contains(a) && a !== primaryMenuWrapper ? 0 : 1;
-            const bIsSub = primaryMenuWrapper && !primaryMenuWrapper.contains(b) && b !== primaryMenuWrapper ? 0 : 1;
-            return aIsSub - bIsSub;
-          });
+      let chosenEffortKey = wantEffortKey;
 
-          for (const container of allPoppers) {
-            const isSub = !primaryMenuWrapper || (container !== primaryMenuWrapper && !primaryMenuWrapper.contains(container));
-            const nodes = container.querySelectorAll('[data-testid*="effort"], [data-effort], [role="menuitem"], [role="menuitemradio"], [role="option"]');
-            for (const node of nodes) {
-              if (node === modelItem || node.contains(modelItem) || modelItem.contains(node)) continue;
-              const rect = node.getBoundingClientRect?.();
-              if (!rect || rect.width <= 0 || rect.height <= 0) continue;
-
-              const txt = String(node.getAttribute?.('data-effort') || node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
-              // 若在主選單裡，排除帶有其他模型名稱的列（避免誤點到別的列上的 Medium 字樣！）
-              if (!isSub && /gemini|claude|gpt|orchestrator/i.test(txt)) continue;
-
-              if (txt.length > 0 && txt.length <= 40 && effortMatchesElementText(txt, targetEffort)) {
-                fireRadixSelect(node);
-                return true;
-              }
-            }
-          }
-        }
-        return false;
-      };
-
-      if (targetEffort && targetEffort !== 'Standard') {
-        effortClicked = await findAndClickEffort(7);
-        if (!effortClicked) {
-          // 若懸停與 ArrowRight 未展開，點擊模型項目觸發展開或切換
-          fireRadixSelect(modelItem);
-          effortClicked = await findAndClickEffort(6);
-        }
+      // 3. 依列類型與目標思考強度進行精準切換
+      if (!match.isEffortGroup) {
+        debug.steps.push('click_standalone_item');
+        match.row.click();
       } else {
-        fireRadixSelect(modelItem);
-        effortClicked = true;
-      }
+        const rowEffortKey = getRowDisplayedEffortKey(match.row);
+        debug.rowDisplayedEffort = rowEffortKey;
 
-      // 3. 等待 React 狀態與 DOM 更新
-      await waitMs(250);
-      let afterSpec = detectActiveModelSpecFromDom(composerEl);
-      let afterNorm = parser.normalizeLookup(afterSpec);
-      let baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
-      let effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
+        if (!wantEffortKey || rowEffortKey === wantEffortKey) {
+          // 該列預設顯示的思考強度已與目標完全相符 -> 單次 click() 直接觸發 onDesktopClick 選取並自動關閉選單
+          debug.steps.push('click_effort_group_direct');
+          chosenEffortKey = rowEffortKey || wantEffortKey;
+          match.row.click();
+        } else {
+          // 需要切換為不同的思考強度 -> 依三段式 Base UI 機制展開右側思考強度子選單
+          let effortSpans = [];
 
-      // 如果還沒切換到目標模型本體，直接點一下模型列作為備援
-      if (!baseOk && modelItem && document.contains(modelItem)) {
-        fireRadixSelect(modelItem);
-        await waitMs(220);
-        afterSpec = detectActiveModelSpecFromDom(composerEl);
-        afterNorm = parser.normalizeLookup(afterSpec);
-        baseOk = afterNorm.includes(normTargetBase) || (targetKeyWord && afterNorm.includes(targetKeyWord));
-        effOk = !targetEffort || targetEffort === 'Standard' || effortMatchesElementText(afterSpec, targetEffort);
-      }
+          // 第一段：標準桌面懸停（pointerover + mouseenter + mousemove，等待 Base UI Ytb 100ms delay/restMs）
+          debug.steps.push('submenu_tier1_hover');
+          dispatchBaseUiHover(match.row);
+          for (let i = 0; i < 10; i++) {
+            await waitMs(38);
+            effortSpans = findVisibleEffortOptionSpans(match.row);
+            if (effortSpans.length > 0) break;
+          }
 
-      // 安全關閉任何殘留開啟的選單
-      try {
-        const pops = document.querySelectorAll('[data-radix-popper-content-wrapper]');
-        for (const p of pops) {
-          if (p.offsetHeight > 0) {
-            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            break;
+          // 第二段：Base UI SubmenuTrigger touch pointerdown + mousedown（繞過 hover 延遲且不觸發 onDesktopClick）
+          let usedTouchDown = false;
+          if (effortSpans.length === 0) {
+            debug.steps.push('submenu_tier2_touch_mousedown');
+            usedTouchDown = true;
+            dispatchBaseUiTouchOpenSubmenu(match.row);
+            for (let i = 0; i < 8; i++) {
+              await waitMs(38);
+              effortSpans = findVisibleEffortOptionSpans(match.row);
+              if (effortSpans.length > 0) break;
+            }
+          }
+
+          // 第三段：鍵盤 focus + ArrowRight
+          if (effortSpans.length === 0) {
+            if (usedTouchDown) {
+              try {
+                match.row.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 2, pointerType: 'touch' }));
+              } catch { }
+              usedTouchDown = false;
+            }
+            debug.steps.push('submenu_tier3_arrow_right');
+            try {
+              match.row.focus?.();
+              match.row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true }));
+            } catch { }
+            for (let i = 0; i < 7; i++) {
+              await waitMs(38);
+              effortSpans = findVisibleEffortOptionSpans(match.row);
+              if (effortSpans.length > 0) break;
+            }
+          }
+
+          if (effortSpans.length > 0) {
+            const picked = pickBestEffortSpan(effortSpans, wantEffortKey);
+            if (picked && picked.span) {
+              chosenEffortKey = picked.effKey || wantEffortKey;
+              debug.pickedEffort = chosenEffortKey;
+              debug.steps.push('click_effort_option');
+              const clickItem = picked.span.closest?.('[role="menuitemradio"], [role="menuitem"], button') || picked.span;
+              clickItem.click();
+            }
+          } else {
+            // 若所有展開方式均未掛載子選單：僅在目標主模型與目前不同時才退回點擊主列，避免原地重選
+            if (usedTouchDown) {
+              try {
+                match.row.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 2, pointerType: 'touch' }));
+              } catch { }
+            }
+            if (!before.baseOk) {
+              debug.steps.push('fallback_click_row_base_only');
+              chosenEffortKey = rowEffortKey || '';
+              match.row.click();
+            } else {
+              await closeAnyOpenModelMenu(trigger);
+              return finish(false, 'submenu_not_opened');
+            }
           }
         }
-      } catch { }
+      }
 
-      return Boolean(baseOk && (effOk || effortClicked));
-    } catch {
-      return false;
+      // 4. 輪詢等待 trigger 的 data-model-label 真正更新且選單關閉
+      let verified = { baseOk: false, effOk: false, curSpec: '' };
+      for (let i = 0; i < 16; i++) {
+        await waitMs(38);
+        verified = matchesTriggerTarget(chosenEffortKey);
+        if (verified.baseOk && verified.effOk && !findVisibleModelPanel()) {
+          break;
+        }
+      }
+
+      // 5. 確保無任何殘留開啟的選單浮層（絕不卡在跳出來的視窗）
+      if (findVisibleModelPanel()) {
+        debug.steps.push('force_close_lingering_menu');
+        await closeAnyOpenModelMenu(trigger);
+        verified = matchesTriggerTarget(chosenEffortKey);
+      }
+
+      debug.after = verified.curSpec;
+      const ok = Boolean(verified.baseOk && verified.effOk);
+      return finish(ok, ok ? 'switched' : (verified.baseOk ? 'effort_mismatch' : 'model_not_changed'));
+    } catch (err) {
+      debug.error = String(err?.message || err || '');
+      await closeAnyOpenModelMenu(trigger);
+      return finish(false, 'exception');
     }
   }
 
   function triggerComposerSend(composerEl, sendBtnFallback = null) {
-    state.bypassGateUntil = Date.now() + 2000;
+    state.bypassGateUntil = Date.now() + 3500;
     notifyMainTurnActivity('turn_start', composerEl);
     schedulePostTurnReadOnlySync();
 
     const btn =
       composerEl?.querySelector?.('button[data-testid="send-button"]') ||
-      sendBtnFallback ||
-      document.querySelector('.surface-composer button[data-testid="send-button"]');
+      document.querySelector('.surface-composer button[data-testid="send-button"]') ||
+      (sendBtnFallback && document.contains(sendBtnFallback) ? sendBtnFallback : null);
     if (btn && !btn.disabled) {
       btn.click();
       return true;
@@ -732,20 +987,22 @@
     }
     if (act === 'switch' && hasTrigger) {
       const chosenOpt = (typeof gateChoice === 'object' && gateChoice?.option) || {
+        label: advice.recommendedLabel,
         baseModel: advice.recommendedBaseModel,
         effort: advice.recommendedEffort
       };
+      // 等待建議視窗收合與原生浮層 Z-Order 還原後再操作模型選單
+      await waitMs(45);
       const switched = await switchHostModelViaDom(composerEl, chosenOpt.baseModel, chosenOpt.effort);
       if (switched) {
+        await waitMs(80);
         triggerComposerSend(composerEl, sendBtnFallback);
       } else {
-        // 若自動切換確實因宿主版本差異未成功：不要在原位重複點 trigger（避免選單開著又被點關閉，或卡在選單上無回應）
-        // 檢查選單目前是否已開著；若沒開才展開，方便使用者一眼點選，並保留文字不送出浪費額度
-        const isOpenPop = Array.from(document.querySelectorAll('[data-radix-popper-content-wrapper]')).some(p => p.offsetHeight > 0);
-        if (!isOpenPop) {
-          const trig = findModelTriggerEl(composerEl);
-          if (trig) fireRadixSelect(trig);
-        }
+        // 絕不讓模型選單卡在畫面上：確保已乾淨關閉，並以非阻斷 Toast 提示使用者保留草稿手動切換
+        const trig = findModelTriggerEl(composerEl);
+        await closeAnyOpenModelMenu(trig);
+        const wantLabel = chosenOpt.label || `${chosenOpt.baseModel}${chosenOpt.effort && chosenOpt.effort !== 'Standard' ? ` (${chosenOpt.effort})` : ''}`;
+        showSwitchToast(`⚠️ 無法自動切換至 ${wantLabel}（已保留訊息未送出，請從左下角手動切換後再送出）`);
       }
       return;
     }
@@ -841,6 +1098,9 @@
         state.snapshot = res;
         state.lastSource = res.fromCache ? 'cache' : 'readonly_rpc';
         state.lastError = null;
+        if (res.plan?.isUsingLocalGeminiApiKey === true && (state.prefs.apiKeyMode || 'auto') === 'auto') {
+          markApiKeyAutoDetected(true);
+        }
       } else if (res) {
         state.lastError = res.error || '暫時無法讀取模型配額';
         if (res.cachedFallback && !state.snapshot) {
@@ -1163,6 +1423,22 @@
   let modalBoxEl = null;
   let gateBackdropEl = null;
   let gateBoxEl = null;
+  let toastEl = null;
+  let toastTimer = null;
+
+  function showSwitchToast(message, durationMs = 4500) {
+    try {
+      ensureDomCreated();
+      if (!toastEl) return;
+      toastEl.textContent = String(message || '');
+      toastEl.classList.add('open');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastTimer = null;
+        if (toastEl) toastEl.classList.remove('open');
+      }, durationMs);
+    } catch { }
+  }
 
   const BADGE_STYLES = `
     :host {
@@ -2207,6 +2483,30 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+    .switch-toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      max-width: min(520px, calc(100vw - 32px));
+      padding: 9px 14px;
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--fg);
+      border: 1px solid var(--warn);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+      z-index: 2147483640;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .switch-toast.open {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
   `;
 
   function ensureDomCreated() {
@@ -2273,10 +2573,15 @@
       gateBoxEl.addEventListener('click', handleGateClick);
       gateBackdropEl.appendChild(gateBoxEl);
 
+      toastEl = document.createElement('div');
+      toastEl.className = 'switch-toast';
+      toastEl.setAttribute('role', 'status');
+
       popoverShadow.appendChild(pStyle);
       popoverShadow.appendChild(panelEl);
       popoverShadow.appendChild(modalBackdropEl);
       popoverShadow.appendChild(gateBackdropEl);
+      popoverShadow.appendChild(toastEl);
       document.body.appendChild(popoverHost);
     }
 
@@ -2596,7 +2901,12 @@
 
       // 2) 檢查目前畫面上開啟的模型選擇器、方案彈窗或橫幅是否顯示 Gemini 平台 API / BYOK 金鑰字樣
       if (liveResult === null) {
-        const menus = findVisibleMenuElements('[role="menu"], [role="listbox"], [role="dialog"], [data-radix-popper-content-wrapper], [data-state="open"], div');
+        if (document.querySelector('[data-testid="model-selector-api-key-note"], [data-testid="model-selector-manage-api-key"]')) {
+          liveResult = true;
+        }
+      }
+      if (liveResult === null) {
+        const menus = findVisibleMenuElements('[data-testid="model-selector-panel"], [role="menu"], [role="listbox"], [role="dialog"], [data-state="open"], div');
         for (const el of menus) {
           if (!el || el.id === HOST_ID || el.id === POPOVER_ID || el.id === SETTINGS_API_HOST_ID) continue;
           const txt = String(el.textContent || '');
@@ -3175,7 +3485,7 @@
 
       <div class="footer">
         <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.3')}</span>
+        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.4')}</span>
       </div>
     `;
   }
@@ -3397,7 +3707,7 @@
     // 依使用者指示：徹底移除「模型選擇器下拉選單」內的內嵌卡片（避免窄版選單裁切文字）
     // 僅在獨立的「設定 > 模型與用量」頁面內完整顯示即時 API 用量卡片！
     const isInsideMenuOrPopper = Boolean(
-      anchor.closest?.('[role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]')
+      anchor.closest?.('[data-testid="model-selector-panel"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-state="open"]')
     );
     if (isInsideMenuOrPopper) {
       if (existing) existing.remove();
@@ -3434,7 +3744,7 @@
     rootDiv.innerHTML = `
       <div class="hdr">
         <span class="hdr-title">🔑 Gemini API 金鑰即時用量（本機零耗費統計）</span>
-        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.3')}</span>
+        <span class="pill">AntigravityQuotaBar v${escHtml(state.meta.toolVersion || '1.8.4')}</span>
       </div>
       ${apiSum.ready ? `
         <div class="grid">

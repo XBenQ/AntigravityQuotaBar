@@ -20,7 +20,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const TOOL_VERSION = '1.8.0';
+const TOOL_VERSION = '1.8.4';
 const CACHE_TTL_MS = 15000;
 const USAGE_CACHE_TTL_MS = 20000;
 const MANUAL_COOLDOWN_MS = 3000;

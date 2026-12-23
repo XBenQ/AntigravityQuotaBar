@@ -321,7 +321,8 @@
       email,
       planName: planName || '個人方案',
       tierId: String(tier.id || planInfo.teamsTier || '').trim() || null,
-      availableCredits
+      availableCredits,
+      isUsingLocalGeminiApiKey: root.isUsingLocalGeminiApiKey === true
     };
   }
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## `v1.8.4` — 2026-12-21
+### Fixed
+- **徹底修復 Antigravity `v2.41.1` Base UI 模型選單自動切換失效與卡在開啟視窗之問題（實機編譯碼逆向分析＋7/7 Chromium E2E 驗證通過）**：
+  - **關鍵根因 1（選取器錯用）**：Antigravity `v2.41.1` 已改用 `@base-ui-components/react`（Base UI），而非 Radix UI；原本檢查 `[data-radix-popper-content-wrapper]` 永遠為空，導致選單誤判未開啟而重複點擊 `trigger` 卡住。
+  - **關鍵根因 2（誤跳過 Effort 模型列）**：舊邏輯跳過所有 `[data-testid*="effort"]` 元素，導致實際渲染為 `data-testid="model-selector-effort-group-row"`（帶 `data-model-base`）的模型列全數被忽略。
+  - **關鍵根因 3（`Extra` 思考強度識別）**：Antigravity `v2.41.1` 將 `xhigh` 顯示為 `"Extra"`，補齊 `normalizeEffort()` 與 `canonicalEffortKey()` 對應。
+  - **關鍵根因 4（三段式子選單展開與安全關閉）**：改以 `model-selector-trigger` / `model-selector-panel` / `model-selector-effort-group-row` / `model-selector-effort-option[data-effort]` 精準操作，排除 `model-selector-plan-locked-item`；切換不同思考強度時依序支援：1. 桌面懸停（`hover` > 100ms）、2. 觸控 `pointerdown + mousedown`、3. `ArrowRight` 鍵盤備援；切換完畢或失敗皆保證呼叫 `closeAnyOpenModelMenu()` 並以非阻斷 Toast 提示，**絕不卡在跳出來的選單視窗**。
+  - **BYOK Gemini API 模式精準過濾**：讀取 `userStatus.isUsingLocalGeminiApiKey === true` 立即啟用 API 模式偵測；於 `apiMode: true` 時，送出前建議僅推薦 Gemini 系列模型（避免建議下拉選單中隱藏的 Claude / Orchestrator）。
+- **診斷與測試補強**：新增 `window.__AGY_LAST_SWITCH_DEBUG__` 切換追蹤物件、第 22 項單元測試（`test/quota-monitor.test.js`）與完整 Chromium Base UI 實機狀態機 E2E 驗證（7/7 全數通過）。
+
 ## `v1.8.3` — 2026-12-18
 ### Fixed
 - **徹底解決左下角模型選單裁切問題：改回乾淨原生選單並僅在獨立設定頁完整呈現 API 卡片**：
