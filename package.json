@@ -1,7 +1,7 @@
 {
   "name": "antigravity-quota-bar",
-  "version": "1.8.4",
-  "description": "Antigravity 雙向智慧模型建議（升檔／降檔／跨模型一鍵切換）＋ 右上角零耗費用量監控 ＋ 台灣繁體中文化一鍵修復工具",
+  "version": "2.0.0",
+  "description": "Antigravity 雙向智慧模型建議 ＋ 右上角零耗費用量監控（配合官方原生語言介面；附選用繁體中文化修復）",
   "private": true,
   "engines": {
     "node": ">=20.0.0"

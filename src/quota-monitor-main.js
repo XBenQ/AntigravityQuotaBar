@@ -20,7 +20,7 @@ const path = require('path');
 const http = require('http');
 const https = require('https');
 
-const TOOL_VERSION = '1.8.4';
+const TOOL_VERSION = '2.0.0';
 const CACHE_TTL_MS = 15000;
 const USAGE_CACHE_TTL_MS = 20000;
 const MANUAL_COOLDOWN_MS = 3000;
@@ -42,7 +42,8 @@ const DEFAULT_PREFS = Object.freeze({
   apiKeyMode: 'auto',          // 'auto' | 'on' | 'off'（Gemini API 金鑰 BYOK 用量顯示模式）
   apiBadgeMetric: 'today_cost', // 'today_cost' | 'month_cost' | 'today_tokens'
   apiKeyDetected: false,       // 是否已於宿主介面自動偵測到 Gemini API 金鑰執行中
-  apiBillingStartMs: 0         // 使用者自訂 API 計費起算時間戳（0 表示本月 1 日起）
+  apiBillingStartMs: 0,        // 使用者自訂 API 計費起算時間戳（0 表示本月 1 日起）
+  uiLanguage: 'auto'           // 'auto' | 'zh-TW' | 'en'（工具介面語言，auto 自動跟隨宿主語言）
 });
 
 let ipcRegistered = false;
@@ -263,6 +264,8 @@ function sanitizePrefs(raw = {}) {
   const apiKeyDetected = src.apiKeyDetected === true;
   const rawStart = Number(src.apiBillingStartMs);
   const apiBillingStartMs = Number.isFinite(rawStart) && rawStart > 0 ? Math.floor(rawStart) : 0;
+  const validUiLangs = new Set(['auto', 'zh-TW', 'en']);
+  const uiLanguage = validUiLangs.has(src.uiLanguage) ? src.uiLanguage : DEFAULT_PREFS.uiLanguage;
 
   return {
     autoRefreshMinutes: validIntervals.has(intervalNum) ? intervalNum : DEFAULT_PREFS.autoRefreshMinutes,
@@ -275,7 +278,8 @@ function sanitizePrefs(raw = {}) {
     apiKeyMode,
     apiBadgeMetric,
     apiKeyDetected,
-    apiBillingStartMs
+    apiBillingStartMs,
+    uiLanguage
   };
 }
 

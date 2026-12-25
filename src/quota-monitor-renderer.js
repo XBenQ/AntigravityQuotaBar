@@ -38,12 +38,13 @@
       apiKeyMode: 'auto',
       apiBadgeMetric: 'today_cost',
       apiKeyDetected: false,
-      apiBillingStartMs: 0
+      apiBillingStartMs: 0,
+      uiLanguage: 'auto'
     },
     meta: {
-      toolVersion: '1.8.4',
+      toolVersion: '2.0.0',
       hostVersion: '',
-      l10nEnabled: true,
+      l10nEnabled: false,
       zeroCostMode: true
     },
     rawUserStatus: null,
@@ -353,15 +354,35 @@
     max: 5
   });
 
+  function resolveUiLang() {
+    const pref = state.prefs?.uiLanguage || 'auto';
+    if (pref === 'en' || pref === 'zh-TW') return pref;
+    try {
+      const docLang = String(document.documentElement?.lang || '').toLowerCase();
+      if (docLang.startsWith('zh')) return 'zh-TW';
+      if (docLang.startsWith('en')) return 'en';
+      const navLang = String(navigator?.language || '').toLowerCase();
+      if (navLang.startsWith('zh')) return 'zh-TW';
+      return 'en';
+    } catch {
+      return 'zh-TW';
+    }
+  }
+
+  function tr(zh, en) {
+    return resolveUiLang() === 'en' ? en : zh;
+  }
+
   function canonicalEffortKey(raw) {
     const s = String(raw || '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
-    if (!s || s === 'standard') return '';
-    if (/\bextra\s*high\b|\bxhigh\b|\bx\s*high\b|\bextra\b/i.test(s)) return 'xhigh';
-    if (/\bhigh\b|\bthinking\b/i.test(s)) return 'high';
-    if (/\bmedium\b|\bmed\b/i.test(s)) return 'medium';
-    if (/\blow\b|\bfast\b|\bminimal\b/i.test(s)) return 'low';
-    if (/\bmax\b/i.test(s)) return 'max';
-    if (/\bnone\b|\boff\b/i.test(s)) return 'none';
+    if (!s || s === 'standard' || /^(標準|标准)$/.test(s)) return '';
+    // 先匹配英文關鍵字，再匹配原生繁中／簡中思考強度詞
+    if (/\bextra\s*high\b|\bxhigh\b|\bx\s*high\b|\bextra\b/i.test(s) || /(極高|超高|特高|额外高|極限|最大思考)/.test(s)) return 'xhigh';
+    if (/\bhigh\b|\bthinking\b/i.test(s) || /(?:^|[\s(（·])(高|高度|深度|深度思考)(?:$|[\s)）])/.test(s)) return 'high';
+    if (/\bmedium\b|\bmed\b/i.test(s) || /(?:^|[\s(（·])(中|中等|適中|普通|一般)(?:$|[\s)）])/.test(s)) return 'medium';
+    if (/\blow\b|\bfast\b|\bminimal\b/i.test(s) || /(?:^|[\s(（·])(低|低度|快速|精簡|輕量)(?:$|[\s)）])/.test(s)) return 'low';
+    if (/\bmax\b/i.test(s) || /(?:^|[\s(（·])(最大|最高)(?:$|[\s)）])/.test(s)) return 'max';
+    if (/\bnone\b|\boff\b/i.test(s) || /(?:^|[\s(（·])(無|关闭|關閉|不思考)(?:$|[\s)）])/.test(s)) return 'none';
     return '';
   }
 
@@ -467,9 +488,9 @@
 
   function normalizeModelMatchKey(raw) {
     return String(raw || '')
-      .replace(/\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard|Max|None)\)\s*$/i, '')
+      .replace(/[(（](Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard|Max|None|極高|超高|特高|高|中等|中|標準|标准|低|快速|輕量|最大|無)[)）]\s*$/i, '')
       .replace(/\s*·\s*[^·]+$/, '')
-      .replace(/\s+\b(Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Max|None)\b\s*$/i, '')
+      .replace(/\s+(Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Max|None|極高|超高|特高|高|中等|中|標準|标准|低|快速|輕量|最大|無)\s*$/i, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
@@ -3142,8 +3163,11 @@
       const metric = state.prefs.apiBadgeMetric || 'today_cost';
 
       if (!apiSum.ready) {
-        badgeBtn.innerHTML = `<span class="api-key-ico" aria-hidden="true">🔑</span><span class="model">API</span><span class="sub">${state.detailPreloading || state.detailLoading ? '統計中...' : '載入中'}</span>`;
-        badgeBtn.title = '正使用個人 Gemini API 金鑰（BYOK）\n正在背景唯讀統計本機 Token 與估算費用（零配額消耗）';
+        badgeBtn.innerHTML = `<span class="api-key-ico" aria-hidden="true">🔑</span><span class="model">API</span><span class="sub">${state.detailPreloading || state.detailLoading ? tr('統計中...', 'Calculating...') : tr('載入中', 'Loading')}</span>`;
+        badgeBtn.title = tr(
+          '正使用個人 Gemini API 金鑰（BYOK）\n正在背景唯讀統計本機 Token 與估算費用（零配額消耗）',
+          'Using personal Gemini API Key (BYOK)\nCalculating local tokens & estimated cost in background (0 quota cost)'
+        );
         return;
       }
 
@@ -3151,7 +3175,7 @@
       const subParts = [];
       if (metric === 'month_cost') {
         const targetBucket = apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth;
-        const lbl = apiSum.hasCustomStart ? '起算' : '本月';
+        const lbl = apiSum.hasCustomStart ? tr('起算', 'Since') : tr('本月', 'Month');
         primaryText = fmtUsd(targetBucket.costUsd);
         if (isDetailed) {
           subParts.push(lbl);
@@ -3161,7 +3185,7 @@
         }
       } else if (metric === 'today_tokens') {
         primaryText = fmtTokens(apiSum.today.totalTokens);
-        subParts.push(isDetailed ? `今日 · ${fmtUsd(apiSum.today.costUsd)}` : '今日');
+        subParts.push(isDetailed ? `${tr('今日', 'Today')} · ${fmtUsd(apiSum.today.costUsd)}` : tr('今日', 'Today'));
       } else {
         // 預設：今日估算費用（USD）
         primaryText = fmtUsd(apiSum.today.costUsd);
@@ -3169,7 +3193,7 @@
           subParts.push(fmtTwd(apiSum.today.costTwd));
           subParts.push(fmtTokens(apiSum.today.totalTokens));
         } else {
-          subParts.push('今日');
+          subParts.push(tr('今日', 'Today'));
         }
       }
 
@@ -3183,12 +3207,12 @@
 
       const liveReset = badge && badge.resetAtMs ? parser.formatResetMeta(badge.resetAtMs, Date.now()) : null;
       const tipLines = [
-        `🔑 Gemini API 金鑰（BYOK）即時用量${state.apiKeySuffix ? `（••••${state.apiKeySuffix}）` : ''}`,
-        `今日估算：${fmtUsd(apiSum.today.costUsd)}（約 ${fmtTwd(apiSum.today.costTwd)}）｜${fmtTokens(apiSum.today.totalTokens)} Token（${apiSum.today.calls} 次）`,
-        `${apiSum.hasCustomStart ? '自起算日起' : '本月累計'}：${fmtUsd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costUsd)}（約 ${fmtTwd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costTwd)}）`,
-        apiSum.currentConv ? `目前對話：${fmtUsd(apiSum.currentConv.costUsd)}（${fmtTokens(apiSum.currentConv.totalTokens)} Token）` : null,
-        badge ? `原方案 ${badge.poolTitle}：${badge.percentText}${liveReset && liveReset.hasResetTime ? `（${liveReset.countdownText}）` : ''}` : null,
-        '點擊展開監控面板（含 AI Studio／GCP 帳單捷徑與各對話明細）'
+        `🔑 ${tr('Gemini API 金鑰（BYOK）即時用量', 'Gemini API Key (BYOK) Live Usage')}${state.apiKeySuffix ? `（••••${state.apiKeySuffix}）` : ''}`,
+        `${tr('今日估算', 'Est. Today')}：${fmtUsd(apiSum.today.costUsd)}（${fmtTwd(apiSum.today.costTwd)}）｜${fmtTokens(apiSum.today.totalTokens)} Token（${apiSum.today.calls}${tr(' 次', ' calls')}）`,
+        `${apiSum.hasCustomStart ? tr('自起算日起', 'Since Start') : tr('本月累計', 'This Month')}：${fmtUsd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costUsd)}（${fmtTwd((apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth).costTwd)}）`,
+        apiSum.currentConv ? `${tr('目前對話', 'Current Chat')}：${fmtUsd(apiSum.currentConv.costUsd)}（${fmtTokens(apiSum.currentConv.totalTokens)} Token）` : null,
+        badge ? `${tr('原方案', 'Plan')} ${badge.poolTitle}：${badge.percentText}${liveReset && liveReset.hasResetTime ? `（${liveReset.countdownText}）` : ''}` : null,
+        tr('點擊展開監控面板（含 AI Studio／GCP 帳單捷徑與各對話明細）', 'Click to open monitor panel (AI Studio / GCP Billing & per-chat details)')
       ].filter(Boolean);
       badgeBtn.title = tipLines.join('\n');
       return;
@@ -3197,9 +3221,9 @@
     badgeBtn.classList.remove('api-mode');
 
     if (!badge) {
-      const label = state.loading ? '讀取配額...' : (state.lastError ? '配額重試' : '模型用量');
+      const label = state.loading ? tr('讀取配額...', 'Loading...') : (state.lastError ? tr('配額重試', 'Retry Quota') : tr('模型用量', 'Quota'));
       badgeBtn.innerHTML = `${buildRingSvg(null, 'unknown', state.loading)}<span class="model">${escHtml(label)}</span>`;
-      badgeBtn.title = state.lastError || '點擊檢視各模型剩餘用量（唯讀查詢・零用量消耗）';
+      badgeBtn.title = state.lastError || tr('點擊檢視各模型剩餘用量（唯讀查詢・零用量消耗）', 'Click to inspect remaining model quota (read-only · 0 cost)');
       return;
     }
 
@@ -3226,9 +3250,9 @@
     ].join('');
 
     const tipLines = [
-      `${badge.poolTitle}：剩餘 ${badge.percentText}（${badge.levelLabel}）`,
-      liveReset && liveReset.hasResetTime ? `重置時間：${liveReset.countdownText}（${liveReset.resetClockText}）` : null,
-      '點擊展開監控面板（左上角可開各對話詳細花費）'
+      `${badge.poolTitle}：${tr('剩餘 ', 'Remaining ')}${badge.percentText}（${badge.levelLabel}）`,
+      liveReset && liveReset.hasResetTime ? `${tr('重置時間', 'Resets')}: ${liveReset.countdownText}（${liveReset.resetClockText}）` : null,
+      tr('點擊展開監控面板（左上角可開各對話詳細花費）', 'Click to open monitor panel (Detailed Usage in top-left)')
     ].filter(Boolean);
     badgeBtn.title = tipLines.join('\n');
   }
@@ -3249,13 +3273,13 @@
 
     const planName = snap?.plan?.planName || 'Antigravity';
     const creditsText = snap?.plan?.availableCredits != null
-      ? ` · 點數 ${snap.plan.availableCredits}`
+      ? ` · ${tr('點數 ', 'Credits ')}${snap.plan.availableCredits}`
       : '';
     const sourceTextMap = {
-      passive: '被動零請求同步',
-      cache: '15秒快取復用',
-      readonly_rpc: '唯讀狀態查詢',
-      init: '待命'
+      passive: tr('被動零請求同步', 'Passive Sync'),
+      cache: tr('15秒快取復用', '15s Cache'),
+      readonly_rpc: tr('唯讀狀態查詢', 'Read-only RPC'),
+      init: tr('待命', 'Idle')
     };
 
     // 排序規則：已釘選項目永遠置頂最上方；若無釘選則目前顯示池置頂，其餘維持原序
@@ -3284,12 +3308,12 @@
             : 0;
           const liveReset = b.resetAtMs ? parser.formatResetMeta(b.resetAtMs, nowMs) : null;
           const resetHtml = liveReset && liveReset.hasResetTime
-            ? `<div class="reset-line">重置：${escHtml(liveReset.countdownText)}（${escHtml(liveReset.resetClockText)}）</div>`
+            ? `<div class="reset-line">${tr('重置：', 'Resets: ')}${escHtml(liveReset.countdownText)}（${escHtml(liveReset.resetClockText)}）</div>`
             : '';
           return `
             <div class="bucket-row">
               <div class="bucket-meta">
-                <span class="bucket-lbl">${escHtml(b.windowLabel || '模型配額')}</span>
+                <span class="bucket-lbl">${escHtml(b.windowLabel || tr('模型配額', 'Quota'))}</span>
                 <span class="bucket-val ${escHtml(b.level)}">${escHtml(b.percentText)} · ${escHtml(b.levelLabel)}</span>
               </div>
               <div class="bar-track">
@@ -3312,31 +3336,31 @@
             <div class="pool-top">
               <div class="pool-name-wrap">
                 <span class="pool-name">${escHtml(pool.title)}</span>
-                ${isCurrent ? '<span class="tag-current">目前顯示</span>' : ''}
+                ${isCurrent ? `<span class="tag-current">${tr('目前顯示', 'Active')}</span>` : ''}
               </div>
-              <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-action="pin" data-pool="${escHtml(pool.poolKey)}" title="${isPinned ? '取消釘選，恢復自動追蹤目前模型' : '釘選此配額池到右上角工具列'}">
-                ${isPinned ? '📌 已釘選' : '釘選'}
+              <button type="button" class="pin-btn ${isPinned ? 'pinned' : ''}" data-action="pin" data-pool="${escHtml(pool.poolKey)}" title="${isPinned ? tr('取消釘選，恢復自動追蹤目前模型', 'Unpin and resume auto-tracking') : tr('釘選此配額池到右上角工具列', 'Pin this pool to the top-right bar')}">
+                ${isPinned ? tr('📌 已釘選', '📌 Pinned') : tr('釘選', 'Pin')}
               </button>
             </div>
-            ${bucketsHtml || `<div class="reset-line">狀態：${escHtml(pool.percentText)}</div>`}
+            ${bucketsHtml || `<div class="reset-line">${tr('狀態：', 'Status: ')}${escHtml(pool.percentText)}</div>`}
             ${chipsHtml}
           </div>
         `;
       }).join('')
-      : `<div class="empty-state">${state.loading ? '正在安全讀取本機模型配額狀態...' : '尚未取得配額資料，請點擊右上角「↻ 更新」或確認已登入帳號。'}</div>`;
+      : `<div class="empty-state">${state.loading ? tr('正在安全讀取本機模型配額狀態...', 'Loading local quota status...') : tr('尚未取得配額資料，請點擊右上角「↻ 更新」或確認已登入帳號。', 'No quota data yet. Click Refresh or check your sign-in.')}</div>`;
 
     const refreshOpts = [
-      { v: 0, label: '僅手動' },
-      { v: 1, label: '1分' },
-      { v: 5, label: '5分' },
-      { v: 10, label: '10分' }
+      { v: 0, label: tr('僅手動', 'Manual') },
+      { v: 1, label: tr('1分', '1m') },
+      { v: 5, label: tr('5分', '5m') },
+      { v: 10, label: tr('10分', '10m') }
     ];
     const displayOpts = [
-      { v: 'compact', label: '精簡' },
-      { v: 'detailed', label: '詳細' }
+      { v: 'compact', label: tr('精簡', 'Compact') },
+      { v: 'detailed', label: tr('詳細', 'Detailed') }
     ];
     const windowOpts = [
-      { v: 'auto', label: '最緊縮' },
+      { v: 'auto', label: tr('最緊縮', 'Tightest') },
       { v: '5h', label: '5h' },
       { v: 'weekly', label: '7d' }
     ];
@@ -3346,48 +3370,48 @@
     const apiActive = isApiKeyDisplayActive();
     const apiSum = apiActive ? computeLocalApiUsageSummary() : null;
     const apiModeOpts = [
-      { v: 'auto', label: '自動' },
-      { v: 'on', label: '開啟' },
-      { v: 'off', label: '關閉' }
+      { v: 'auto', label: tr('自動', 'Auto') },
+      { v: 'on', label: tr('開啟', 'On') },
+      { v: 'off', label: tr('關閉', 'Off') }
     ];
     const apiMetricOpts = [
-      { v: 'today_cost', label: '今日$' },
-      { v: 'month_cost', label: '本月$' },
-      { v: 'today_tokens', label: '今日Tok' }
+      { v: 'today_cost', label: tr('今日$', 'Today$') },
+      { v: 'month_cost', label: tr('本月$', 'Month$') },
+      { v: 'today_tokens', label: tr('今日Tok', 'TodayTok') }
     ];
 
     let apiCardHtml = '';
     if (apiActive && apiSum) {
       const periodBucket = apiSum.hasCustomStart ? apiSum.sinceStart : apiSum.thisMonth;
       const periodTitle = apiSum.hasCustomStart
-        ? `自 ${fmtDateTimeShort(apiSum.sinceStartMs)} 起`
-        : '本月累計';
+        ? `${tr('自 ', 'Since ')}${fmtDateTimeShort(apiSum.sinceStartMs)}${tr(' 起', '')}`
+        : tr('本月累計', 'This Month');
       const curConvCost = apiSum.currentConv ? fmtUsd(apiSum.currentConv.costUsd) : '—';
       const curConvSub = apiSum.currentConv
-        ? `${fmtTokens(apiSum.currentConv.totalTokens)} · ${apiSum.currentConv.calls}次`
-        : '本對話尚無呼叫';
+        ? `${fmtTokens(apiSum.currentConv.totalTokens)} · ${apiSum.currentConv.calls}${tr('次', ' calls')}`
+        : tr('本對話尚無呼叫', 'No calls yet');
       const topModels = (apiSum.today.topModels && apiSum.today.topModels.length > 0)
         ? apiSum.today.topModels.slice(0, 3)
         : (periodBucket.topModels || []).slice(0, 3);
-      const topModelsLabel = (apiSum.today.topModels && apiSum.today.topModels.length > 0) ? '今日' : '累計';
+      const topModelsLabel = (apiSum.today.topModels && apiSum.today.topModels.length > 0) ? tr('今日', 'Today') : tr('累計', 'Total');
       const topModelsHtml = topModels.length > 0
         ? `<div class="api-models-mini">${topModels.map(m => `
             <div class="api-model-row">
               <span class="api-model-name">${escHtml(parser.makeShortModelLabel(m.model))}（${topModelsLabel}）</span>
-              <span class="api-model-stat">${m.calls}次 · ${fmtTokens(m.totalTokens)} · ${fmtUsd(m.costUsd)}</span>
+              <span class="api-model-stat">${m.calls}${tr('次', 'x')} · ${fmtTokens(m.totalTokens)} · ${fmtUsd(m.costUsd)}</span>
             </div>`).join('')}</div>`
         : '';
 
       apiCardHtml = `
         <div class="api-usage-card">
           <div class="api-card-hdr">
-            <span class="api-card-title">🔑 Gemini API 金鑰用量${state.apiKeySuffix ? ` (••${escHtml(state.apiKeySuffix)})` : ''}</span>
-            <span class="api-status-pill"><span class="api-dot"></span>${state.prefs.apiKeyMode === 'on' ? '手動檢視' : '執行中'}</span>
+            <span class="api-card-title">🔑 ${tr('Gemini API 金鑰用量', 'Gemini API Key Usage')}${state.apiKeySuffix ? ` (••${escHtml(state.apiKeySuffix)})` : ''}</span>
+            <span class="api-status-pill"><span class="api-dot"></span>${state.prefs.apiKeyMode === 'on' ? tr('手動檢視', 'Manual') : tr('執行中', 'Active')}</span>
           </div>
           ${apiSum.ready ? `
             <div class="api-kpi-grid">
               <div class="api-kpi">
-                <div class="api-kpi-lbl">今日估算費用</div>
+                <div class="api-kpi-lbl">${tr('今日估算費用', 'Est. Today')}</div>
                 <div class="api-kpi-val money">${escHtml(fmtUsd(apiSum.today.costUsd))}</div>
                 <div class="api-kpi-sub">${escHtml(fmtTwd(apiSum.today.costTwd))} · ${escHtml(fmtTokens(apiSum.today.totalTokens))}</div>
               </div>
@@ -3397,20 +3421,20 @@
                 <div class="api-kpi-sub">${escHtml(fmtTwd(periodBucket.costTwd))} · ${escHtml(fmtTokens(periodBucket.totalTokens))}</div>
               </div>
               <div class="api-kpi">
-                <div class="api-kpi-lbl">目前對話</div>
+                <div class="api-kpi-lbl">${tr('目前對話', 'Current Chat')}</div>
                 <div class="api-kpi-val">${escHtml(curConvCost)}</div>
                 <div class="api-kpi-sub">${escHtml(curConvSub)}</div>
               </div>
             </div>
             ${topModelsHtml}
-          ` : `<div class="api-note" style="margin-bottom:7px;">正在唯讀背景彙整本機 API Token 與估算費用，請稍候...</div>`}
+          ` : `<div class="api-note" style="margin-bottom:7px;">${tr('正在唯讀背景彙整本機 API Token 與估算費用，請稍候...', 'Aggregating local API tokens & estimated cost in background...')}</div>`}
           <div class="api-actions">
-            <button type="button" class="api-btn primary" data-action="open-detail-today">📊 各對話明細</button>
-            <button type="button" class="api-btn" data-action="open-ext" data-url="${AI_STUDIO_USAGE_URL}" title="開啟 Google AI Studio 官方 API 用量頁">🌐 AI Studio</button>
-            <button type="button" class="api-btn" data-action="open-ext" data-url="${GCP_BILLING_URL}" title="開啟 Google Cloud 實際帳單報表">💳 GCP 帳單</button>
-            <button type="button" class="api-btn" data-action="api-reset-start" title="${apiSum.hasCustomStart ? '點擊恢復以本月 1 日起算' : '以現在時間作為 API 計費起算點'}">${apiSum.hasCustomStart ? '↺ 恢復本月' : '⏱ 從現在起算'}</button>
+            <button type="button" class="api-btn primary" data-action="open-detail-today">${tr('📊 各對話明細', '📊 Chat Details')}</button>
+            <button type="button" class="api-btn" data-action="open-ext" data-url="${AI_STUDIO_USAGE_URL}" title="${tr('開啟 Google AI Studio 官方 API 用量頁', 'Open Google AI Studio usage page')}">🌐 AI Studio</button>
+            <button type="button" class="api-btn" data-action="open-ext" data-url="${GCP_BILLING_URL}" title="${tr('開啟 Google Cloud 實際帳單報表', 'Open Google Cloud Billing report')}">${tr('💳 GCP 帳單', '💳 GCP Billing')}</button>
+            <button type="button" class="api-btn" data-action="api-reset-start" title="${apiSum.hasCustomStart ? tr('點擊恢復以本月 1 日起算', 'Click to reset to 1st of month') : tr('以現在時間作為 API 計費起算點', 'Start counting from now')}">${apiSum.hasCustomStart ? tr('↺ 恢復本月', '↺ Reset Month') : tr('⏱ 從現在起算', '⏱ Start Now')}</button>
           </div>
-          <div class="api-note">※ 依本機對話 Token 紀錄與公開參考費率估算（0 配額消耗）；實際扣款以 GCP 帳單為準。</div>
+          <div class="api-note">${tr('※ 依本機對話 Token 紀錄與公開參考費率估算（0 配額消耗）；實際扣款以 GCP 帳單為準。', '* Estimated from local token logs & public API rates (0 quota cost). Refer to GCP Billing for actual charges.')}</div>
         </div>
       `;
     }
@@ -3418,21 +3442,21 @@
     panelEl.innerHTML = `
       <div class="hdr">
         <div class="hdr-left-group">
-          <button type="button" class="detail-trigger-btn" data-action="open-detail" title="開啟詳細用量視窗：檢視每個對話花了多少 Token 與估算費用（純唯讀・零額度消耗）">
+          <button type="button" class="detail-trigger-btn" data-action="open-detail" title="${tr('開啟詳細用量視窗：檢視每個對話花了多少 Token 與估算費用（純唯讀・零額度消耗）', 'Open Detailed Usage: view per-chat tokens & estimated cost (read-only · 0 cost)')}">
             ${chartSvg}
-            <span>詳細資料</span>
+            <span>${tr('詳細資料', 'Details')}</span>
           </button>
-          <span class="title">模型用量</span>
-          <span class="badge-safe">零耗費</span>
+          <span class="title">${tr('模型用量', 'Quota')}</span>
+          <span class="badge-safe">${tr('零耗費', '0 Cost')}</span>
         </div>
         <button type="button" class="icon-btn" data-action="refresh" ${state.loading ? 'disabled' : ''}>
-          ${state.loading ? '更新中...' : '↻ 更新'}
+          ${state.loading ? tr('更新中...', 'Refreshing...') : tr('↻ 更新', '↻ Refresh')}
         </button>
       </div>
 
       <div class="plan-sub">
         <span>${escHtml(planName + creditsText)}</span>
-        ${state.activeModelHint ? `<span>目前：${escHtml(parser.makeShortModelLabel(state.activeModelHint))}</span>` : ''}
+        ${state.activeModelHint ? `<span>${tr('目前：', 'Active: ')}${escHtml(parser.makeShortModelLabel(state.activeModelHint))}</span>` : ''}
       </div>
 
       ${state.lastError ? `<div class="banner-err">${escHtml(state.lastError)}</div>` : ''}
@@ -3443,40 +3467,48 @@
 
       <div class="prefs-box">
         <div class="pref-row">
-          <span>API 金鑰用量顯示</span>
+          <span>${tr('API 金鑰用量顯示', 'API Key Usage Display')}</span>
           <div class="seg">
             ${apiModeOpts.map(o => `<button type="button" class="${(state.prefs.apiKeyMode || 'auto') === o.v ? 'on' : ''}" data-action="pref" data-key="apiKeyMode" data-val="${o.v}">${o.label}</button>`).join('')}
           </div>
         </div>
         ${apiActive ? `
         <div class="pref-row">
-          <span>API 膠囊指標</span>
+          <span>${tr('API 膠囊指標', 'API Pill Metric')}</span>
           <div class="seg">
             ${apiMetricOpts.map(o => `<button type="button" class="${(state.prefs.apiBadgeMetric || 'today_cost') === o.v ? 'on' : ''}" data-action="pref" data-key="apiBadgeMetric" data-val="${o.v}">${o.label}</button>`).join('')}
           </div>
         </div>
         ` : ''}
         <div class="pref-row">
-          <span>自動同步（唯讀零耗費）</span>
+          <span>${tr('介面語言', 'UI Language')}</span>
+          <div class="seg">
+            <button type="button" class="${(state.prefs.uiLanguage || 'auto') === 'auto' ? 'on' : ''}" data-action="pref" data-key="uiLanguage" data-val="auto">${tr('自動', 'Auto')}</button>
+            <button type="button" class="${state.prefs.uiLanguage === 'zh-TW' ? 'on' : ''}" data-action="pref" data-key="uiLanguage" data-val="zh-TW">繁中</button>
+            <button type="button" class="${state.prefs.uiLanguage === 'en' ? 'on' : ''}" data-action="pref" data-key="uiLanguage" data-val="en">EN</button>
+          </div>
+        </div>
+        <div class="pref-row">
+          <span>${tr('自動同步（唯讀零耗費）', 'Auto Sync (0 Quota)')}</span>
           <div class="seg">
             ${refreshOpts.map(o => `<button type="button" class="${Number(state.prefs.autoRefreshMinutes) === o.v ? 'on' : ''}" data-action="pref" data-key="autoRefreshMinutes" data-val="${o.v}">${o.label}</button>`).join('')}
           </div>
         </div>
         <div class="pref-row">
-          <span>送出前智慧模型建議</span>
+          <span>${tr('送出前智慧模型建議', 'Pre-Send Model Advisor')}</span>
           <div class="seg">
-            <button type="button" class="${state.prefs.preSendAdvice !== false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="on">開啟</button>
-            <button type="button" class="${state.prefs.preSendAdvice === false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="off">關閉</button>
+            <button type="button" class="${state.prefs.preSendAdvice !== false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="on">${tr('開啟', 'On')}</button>
+            <button type="button" class="${state.prefs.preSendAdvice === false ? 'on' : ''}" data-action="pref" data-key="preSendAdvice" data-val="off">${tr('關閉', 'Off')}</button>
           </div>
         </div>
         <div class="pref-row">
-          <span>右上角顯示樣式</span>
+          <span>${tr('右上角顯示樣式', 'Badge Style')}</span>
           <div class="seg">
             ${displayOpts.map(o => `<button type="button" class="${state.prefs.displayMode === o.v ? 'on' : ''}" data-action="pref" data-key="displayMode" data-val="${o.v}">${o.label}</button>`).join('')}
           </div>
         </div>
         <div class="pref-row">
-          <span>優先顯示視窗</span>
+          <span>${tr('優先顯示視窗', 'Primary Window')}</span>
           <div class="seg">
             ${windowOpts.map(o => `<button type="button" class="${state.prefs.windowMode === o.v ? 'on' : ''}" data-action="pref" data-key="windowMode" data-val="${o.v}">${o.label}</button>`).join('')}
           </div>
@@ -3484,8 +3516,8 @@
       </div>
 
       <div class="footer">
-        <span>更新：${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || '唯讀')}）</span>
-        <span>繁中化 · v${escHtml(state.meta.toolVersion || '1.8.4')}</span>
+        <span>${tr('更新：', 'Updated: ')}${escHtml(formatLastUpdated(snap?.fetchedAtMs))}（${escHtml(sourceTextMap[state.lastSource] || tr('唯讀', 'Read-only'))}）</span>
+        <span>${state.meta.l10nEnabled ? tr('自訂繁中 · ', 'Custom L10N · ') : tr('原生介面 · ', 'Native UI · ')}v${escHtml(state.meta.toolVersion || '2.0.0')}</span>
       </div>
     `;
   }
@@ -4243,7 +4275,7 @@
         updatePrefs({ preSendAdvice: rawVal !== 'off' });
       } else if (key === 'autoRefreshMinutes') {
         updatePrefs({ autoRefreshMinutes: Number(rawVal) });
-      } else if (key === 'displayMode' || key === 'windowMode' || key === 'apiKeyMode' || key === 'apiBadgeMetric') {
+      } else if (key === 'displayMode' || key === 'windowMode' || key === 'apiKeyMode' || key === 'apiBadgeMetric' || key === 'uiLanguage') {
         updatePrefs({ [key]: rawVal });
       }
     }

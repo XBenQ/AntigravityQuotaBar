@@ -1314,3 +1314,29 @@ test('v1.8.4 Base UI 模型切換輔助：解析 Extra 強度、isUsingLocalGemi
   assert.ok(rendererSrc.includes('data-model-label'), '應讀取 trigger 的 data-model-label');
   assert.ok(!rendererSrc.includes("el.matches('[data-testid*=\"effort\"]')"), '絕不可誤濾 model-selector-effort-group-row');
 });
+
+test('v2.0.0 原生中文介面相容：預設不套用自訂中文化、辨識中文思考強度與 uiLanguage 偏好', () => {
+  // 1. model-advisor 支援原生繁中／簡中思考強度後綴
+  assert.equal(advisor.parseModelSpec('Gemini 4 Neon (極高)').effort, 'XHigh');
+  assert.equal(advisor.parseModelSpec('Gemini 4 Neon (超高)').effort, 'XHigh');
+  assert.equal(advisor.parseModelSpec('Gemini 4 Carbon (中)').effort, 'Medium');
+  assert.equal(advisor.parseModelSpec('Gemini 4 Carbon (低)').effort, 'Low');
+  assert.equal(advisor.parseModelSpec('Gemini 4 Neon (高)').effort, 'High');
+
+  // 2. uiLanguage 偏好預設 auto，並正確驗證合法值
+  assert.equal(monitorMain.sanitizePrefs({}).uiLanguage, 'auto');
+  assert.equal(monitorMain.sanitizePrefs({ uiLanguage: 'en' }).uiLanguage, 'en');
+  assert.equal(monitorMain.sanitizePrefs({ uiLanguage: 'zh-TW' }).uiLanguage, 'zh-TW');
+  assert.equal(monitorMain.sanitizePrefs({ uiLanguage: 'fr' }).uiLanguage, 'auto');
+
+  // 3. installer.js 預設 TOOL_VERSION 為 2.0.0 且預設 noL10n = true（中文化改為選用 --with-l10n）
+  assert.equal(installer.TOOL_VERSION, '2.0.0');
+  const instSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'installer.js'), 'utf8');
+  assert.ok(instSrc.includes('noL10n: true'), '預設應不套用自訂中文化');
+  assert.ok(instSrc.includes('--with-l10n'), '應支援選用 --with-l10n');
+
+  // 4. renderer 應包含中文思考強度辨識與 uiLanguage 切換
+  const rendererSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'quota-monitor-renderer.js'), 'utf8');
+  assert.ok(rendererSrc.includes('極高|超高'), '應辨識原生中文極高／超高思考強度');
+  assert.ok(rendererSrc.includes('data-key="uiLanguage"'), '面板應提供介面語言切換開關');
+});

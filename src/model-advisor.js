@@ -20,7 +20,7 @@
     root.__AGY_MODEL_ADVISOR__ = api;
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const EFFORT_RE = /\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard)\)\s*$/i;
+  const EFFORT_RE = /\((Low|Medium|High|XHigh|Extra(?:\s*High)?|Thinking|Fast|Minimal|Standard|極高|超高|特高|高|中|中等|標準|低|輕量|快速|最大|無)\)\s*$/i;
 
   const EFFORT_META = {
     XHigh: { rank: 4, mult: 1.45, label: 'XHigh（極深思考）' },
@@ -38,10 +38,10 @@
 
   function normalizeEffort(raw) {
     const s = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
-    if (s === 'xhigh' || s === 'extrahigh' || s === 'extra') return 'XHigh';
-    if (s === 'high' || s === 'thinking') return 'High';
-    if (s === 'medium') return 'Medium';
-    if (s === 'low' || s === 'fast' || s === 'minimal') return 'Low';
+    if (s === 'xhigh' || s === 'extrahigh' || s === 'extra' || /^(極高|超高|特高|额外高|極限|最大思考)$/.test(s)) return 'XHigh';
+    if (s === 'high' || s === 'thinking' || /^(高|高度|深度|深度思考)$/.test(s)) return 'High';
+    if (s === 'medium' || /^(中|中等|適中|普通|一般)$/.test(s)) return 'Medium';
+    if (s === 'low' || s === 'fast' || s === 'minimal' || /^(低|低度|快速|精簡|輕量)$/.test(s)) return 'Low';
     return 'Standard';
   }
 

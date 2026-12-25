@@ -4,7 +4,7 @@
 >
 > **A lightweight, zero-quota-cost companion for Google Antigravity on Windows: two-way smart model advisor, real-time quota & API cost bar, and one-click Traditional Chinese localization repair.**
 
-![Version](https://img.shields.io/badge/version-v1.8.4-emerald)
+![Version](https://img.shields.io/badge/version-v2.0.0-emerald)
 ![Highlight](https://img.shields.io/badge/Smart%20Model%20Advisor-升檔%20%2F%20降檔%20%2F%20跨模型一鍵切換-8b5cf6)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)
 ![Node](https://img.shields.io/badge/node-%3E%3D20.0.0-brightgreen)
@@ -39,8 +39,8 @@ AntigravityQuotaBar 專門解決日常使用 Google Antigravity 時最常遇到�
 3. **📈 背景預載秒開「詳細資料」＋歷史永久保存**
    - 隨自動同步頻率於背景預先載入，點開 **0 毫秒秒開**查看每個對話的花費與**配額實際從幾 % 扣到幾 %**。
    - 所有歷史紀錄雙重永久封存，更新工具或 Antigravity 都不會歸零，並適時提醒使用 `/compact` 瘦身省額度。
-4. **🇹🇼 完整台灣繁體中文化 ＋ 一鍵修復與還原**
-   - 涵蓋主介面、設定頁、選單與系統匣；官方更新蓋掉設定後，雙擊桌面捷徑 10 秒內自動恢復，隨時也能一鍵還原英文原版。
+4. **🇹🇼 配合官方原生介面・自訂繁中改為選用**
+   - Antigravity 現已內建中文介面，`v2.0.0` 預設**保留官方原生介面**不覆寫；另內建 `自動 / 繁中 / EN` 介面語言切換，需要舊版自訂繁中也可選用 `--with-l10n` 安裝，隨時一鍵還原。
 
 ### 實機畫面預覽
 
@@ -125,8 +125,8 @@ AntigravityQuotaBar solves the three biggest everyday pain points in **Google An
 3. **📈 Preloaded Usage Details & Permanent History Archive**
    - Silently preloads in the background for instant opening, showing per-chat token usage, estimated cost, and exact **% quota drops**.
    - Persists history safely across tool and app updates, with `/compact` reminders for oversized conversations.
-4. **🇹🇼 Full Traditional Chinese Localization & One-Click Repair**
-   - Translates the main UI, settings, menus, and tray; after any official Antigravity update, double-click the desktop shortcut to restore everything in seconds, or roll back cleanly to stock English anytime.
+4. **🇹🇼 Native UI by Default · Custom L10N Optional**
+   - Since Antigravity now ships built-in localization, `v2.0.0` keeps the **stock native UI by default** (with an in-panel `Auto / 繁中 / EN` switch). Legacy custom TW L10N remains optional via `--with-l10n` or menu option `[2]`.
 
 ---
 

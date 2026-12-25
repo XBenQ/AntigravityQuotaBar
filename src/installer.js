@@ -25,7 +25,7 @@ const L10N_DIR = path.join(PROJECT_ROOT, 'l10n');
 const PROJECT_BACKUPS_DIR = path.join(PROJECT_ROOT, 'backups');
 const PROJECT_USAGE_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'usage-history-archive.json');
 const PROJECT_LEDGER_ARCHIVE = path.join(PROJECT_ROOT, 'data', 'quota-ledger-archive.json');
-const TOOL_VERSION = '1.8.4';
+const TOOL_VERSION = '2.0.0';
 
 const TAGS = Object.freeze({
   PRELOAD_START: '// --- AntigravityQuotaBar Preload Start ---',
@@ -43,6 +43,7 @@ function parseArgs(argv) {
   const args = {
     mode: 'repair', // 'repair' | 'restore' | 'status' | 'dry-run' | 'check-syntax' | 'help'
     noKill: false,
+    noL10n: true, // v2.0.0: 預設不套用自訂中文化（配合官方原生介面），需明確傳入 --with-l10n
     relaunch: false,
     cleanOldWatcher: false,
     asarPath: null,
@@ -59,6 +60,8 @@ function parseArgs(argv) {
     else if (a === '--recover-usage') args.mode = 'recover-usage';
     else if (a === '--help' || a === '-h') args.mode = 'help';
     else if (a === '--no-kill') args.noKill = true;
+    else if (a === '--with-l10n') args.noL10n = false;
+    else if (a === '--no-l10n' || a === '--skip-l10n') args.noL10n = true;
     else if (a === '--relaunch') args.relaunch = true;
     else if (a === '--clean-old-watcher') args.cleanOldWatcher = true;
     else if (a === '--keep-dry-run') args.keepDryRun = true;
@@ -407,18 +410,21 @@ function runL10nTwPatch(stageResDir) {
   }
 }
 
-function verifyFinalAsar(asarPath) {
+function verifyFinalAsar(asarPath, options = {}) {
+  const expectL10n = options.expectL10n !== false;
   const info = inspectAsar(asarPath);
   if (!info.valid) {
     throw new Error(`最終 app.asar 驗證失敗：${info.reason}`);
   }
 
   const requiredChecks = [
-    ['繁體中文 L10N 標記', info.preload.includes(TAGS.TW_META)],
-    ['啟用台灣繁體模式 (USE_TW = true)', info.preload.includes(TAGS.TW_FLAG)],
-    ['繁中引擎已隔離 #agy-quota-bar-host', info.preload.includes('#agy-quota-bar-host')],
-    ['原生選單繁體化已套用', info.menu.includes(TAGS.TW_MENU)],
-    ['Sidecar 繁體化已套用', info.utils.includes(TAGS.TW_SIDECAR)],
+    ...(expectL10n ? [
+      ['繁體中文 L10N 標記', info.preload.includes(TAGS.TW_META)],
+      ['啟用台灣繁體模式 (USE_TW = true)', info.preload.includes(TAGS.TW_FLAG)],
+      ['繁中引擎已隔離 #agy-quota-bar-host', info.preload.includes('#agy-quota-bar-host')],
+      ['原生選單繁體化已套用', info.menu.includes(TAGS.TW_MENU)],
+      ['Sidecar 繁體化已套用', info.utils.includes(TAGS.TW_SIDECAR)],
+    ] : []),
     ['Preload 橋接 agyQuotaMonitor 已注入', info.preload.includes(TAGS.PRELOAD_START)],
     ['Utils 視窗掛鉤已注入', info.utils.includes(TAGS.UTILS_START)],
     ['已打包 dist/quota-monitor-parser.js', info.layout.files.has('dist/quota-monitor-parser.js')],
@@ -518,18 +524,18 @@ function runStatus(args) {
   const cacheSnapshot = usageRecovery.loadResilientCache(getLocalStateDir(), PROJECT_USAGE_ARCHIVE);
   const savedConvCount = Object.keys(cacheSnapshot.entries || {}).length;
   console.log('==========================================================');
-  console.log(` Antigravity 模型用量監控 ＋ 繁體中文化 (v${TOOL_VERSION}) 狀態檢查`);
+  console.log(` AntigravityQuotaBar (v${TOOL_VERSION}) 狀態檢查 / Status Check`);
   console.log('==========================================================');
-  console.log(`工具版本      ：v${TOOL_VERSION}（雙向智慧模型建議 ＋ BYOK API 費用整合）`);
-  console.log(`安裝路徑      ：${inst.asarPath}`);
-  console.log(`Antigravity 版本：v${info.version || '未知'}`);
-  console.log(`目前檔案狀態  ：${info.isClean ? '官方英文原版（尚未套用）' : '已套用自訂補丁'}`);
-  console.log(`台灣繁體中文化：${info.hasTw ? '已啟用' : '未套用'}`);
-  console.log(`右上角用量監控：${info.hasQuotaBar ? '已啟用' : '未套用'}`);
-  console.log(`永久封存紀錄數：${savedConvCount} 個歷史對話`);
-  console.log(`舊版 ContextMeter：${info.hasLegacyContextViewer ? '偵測到殘留（修復時將乾淨重建）' : '無'}`);
-  console.log(`衝突背景排程  ：${watchers.length ? watchers.join(', ') + '（建議移除以免每 5 分鐘覆寫）' : '無'}`);
-  console.log(`目前 SHA-256  ：${sha256File(inst.asarPath).slice(0, 16)}...`);
+  console.log(`工具版本 (Tool Version)    ：v${TOOL_VERSION}（雙向智慧模型建議 + BYOK API / Smart Advisor + API）`);
+  console.log(`安裝路徑 (Install Path)    ：${inst.asarPath}`);
+  console.log(`Antigravity 版本 (Version) ：v${info.version || '未知 / Unknown'}`);
+  console.log(`目前檔案狀態 (Status)      ：${info.isClean ? '官方英文原版 / Stock English' : '已套用自訂補丁 / Patched'}`);
+  console.log(`台灣繁體中文化 (TW L10N)   ：${info.hasTw ? '已啟用 / Enabled' : '未套用 / Not Applied'}`);
+  console.log(`右上角用量監控 (Quota Bar) ：${info.hasQuotaBar ? '已啟用 / Enabled' : '未套用 / Not Applied'}`);
+  console.log(`永久封存紀錄數 (Archived)  ：${savedConvCount} 個歷史對話 / conversations`);
+  console.log(`舊版殘留 (Legacy Meter)    ：${info.hasLegacyContextViewer ? '偵測到殘留 / Detected (will clean)' : '無 / None'}`);
+  console.log(`衝突背景排程 (Watchers)    ：${watchers.length ? watchers.join(', ') + '（建議移除 / Recommend removing）' : '無 / None'}`);
+  console.log(`目前 SHA-256               ：${sha256File(inst.asarPath).slice(0, 16)}...`);
   console.log('==========================================================');
   return { inst, info, watchers, savedConvCount };
 }
@@ -635,11 +641,15 @@ function runRepair(args) {
   fs.mkdirSync(stageResDir, { recursive: true });
 
   try {
-    // 階段一：於暫存區套用台灣繁體中文化
-    console.log('[2/5] 正在套用台灣繁體中文化（主介面、設定頁、選單、系統匣、Sidecar）...');
+    // 階段一：於暫存區套用台灣繁體中文化（若指定 --no-l10n 則保留官方英文介面）
     const stageTwAsar = path.join(stageResDir, 'app.asar');
     fs.copyFileSync(cleanBase.path, stageTwAsar);
-    runL10nTwPatch(stageResDir);
+    if (args.noL10n) {
+      console.log('[2/5] 預設模式：保留 Antigravity 官方原生介面（不套用自訂中文化）...');
+    } else {
+      console.log('[2/5] 選用模式 (--with-l10n)：正在套用舊版自訂台灣繁體中文化...');
+      runL10nTwPatch(stageResDir);
+    }
 
     // 階段二：疊加注入右上角零耗費模型用量監控模組
     console.log('[3/5] 正在注入右上角零耗費模型用量監控小工具...');
@@ -661,7 +671,7 @@ function runRepair(args) {
 
     // 階段三：嚴格語法與完整性驗證
     console.log('[4/5] 正在執行 JavaScript 語法編譯檢查與 ASAR 完整性驗證...');
-    const finalInfo = verifyFinalAsar(stageFinalAsar);
+    const finalInfo = verifyFinalAsar(stageFinalAsar, { expectL10n: !args.noL10n });
 
     // 階段四：原子替換目標 app.asar
     console.log('[5/5] 正在安全寫入目標 app.asar...');
@@ -676,7 +686,11 @@ function runRepair(args) {
     const finalSha = sha256File(targetAsar);
     console.log('');
     console.log('==========================================================');
-    console.log(isDryRun ? '[成功] 隔離乾跑測試全數通過！' : '[成功] Antigravity 台灣繁體中文化 ＋ 右上角用量監控 修復完成！');
+    console.log(isDryRun
+      ? '[成功] 隔離乾跑測試全數通過！'
+      : (args.noL10n
+        ? '[成功] Antigravity 右上角用量監控 ＋ 智慧模型建議 套用完成（保留英文介面）！'
+        : '[成功] Antigravity 台灣繁體中文化 ＋ 右上角用量監控 修復完成！'));
     console.log(`- Antigravity 版本：v${finalInfo.version}`);
     console.log(`- 目標 ASAR       ：${targetAsar}`);
     console.log(`- ASAR SHA-256    ：${finalSha.slice(0, 16)}...`);
@@ -746,11 +760,13 @@ function runRestore(args) {
 
 function printHelp() {
   console.log([
-    `AntigravityQuotaBar v${TOOL_VERSION} — 台灣繁體中文化 ＋ 右上角零耗費模型用量監控`,
+    `AntigravityQuotaBar v${TOOL_VERSION} — 雙向智慧模型建議 ＋ 右上角零耗費用量監控（中文化改為選用）`,
     '',
     '用法：node src/installer.js [選項]',
-    '  --repair             執行一鍵修復／安裝（預設）',
-    '  --restore            還原回官方英文原版 app.asar',
+    '  --repair             預設安裝：智慧模型建議 ＋ 用量監控（保留官方原生介面）',
+    '  --with-l10n          選用：額外套用舊版自訂台灣繁體中文化',
+    '  --no-l10n            明確保留官方原生介面（預設行為，向下相容）',
+    '  --restore            還原回官方原版 app.asar',
     '  --status             唯讀檢視目前安裝與補丁狀態',
     '  --dry-run            隔離乾跑測試（絕不修改真實 Antigravity）',
     '  --check-syntax       檢查本工具所有腳本語法',

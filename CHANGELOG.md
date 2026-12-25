@@ -1,5 +1,17 @@
 # Changelog
 
+## `v2.0.0` — 2026-12-26
+### Changed
+- **因應 Antigravity 已內建官方中文介面，全面調整定位為「雙向智慧模型建議 ＋ 用量監控」為主、自訂繁體中文化改為選用（Optional）**：
+  - `src/installer.js`：預設 `noL10n: true`（保留官方原生介面，不再預設覆寫中文化）；新增 **`--with-l10n`** 旗標供需要舊版自訂台灣繁體中文化的使用者選用（並保留 `--no-l10n` 向下相容）。
+  - `點兩下修復中文化與用量監控.bat`（保留原檔名以確保桌面捷徑相容）：預設 **`[1]`** 改為安裝「智慧模型建議＋用量監控（保留官方原生介面）」，**`[2]`** 為選用舊版自訂繁中，**`[3]`** 還原官方原版，**`[4]`** 隔離乾跑測試，**`[0]`** 離開（全選單維持中英雙語，並根治 `cmd.exe` UTF-8 偏移問題）。
+- **新增工具介面語言切換偏好（`uiLanguage`: `auto` / `zh-TW` / `en`）**：
+  - `src/quota-monitor-main.js` 與 `src/quota-monitor-renderer.js`：新增 `uiLanguage` 偏好設定，支援自動跟隨宿主語言或於下拉面板手動切換繁體中文／English。
+
+### Fixed
+- **修復 Antigravity 原生中文介面下模型切換失敗之問題**：
+  - 升級 `src/quota-monitor-renderer.js`（`canonicalEffortKey`、`normalizeModelMatchKey`）與 `src/model-advisor.js`（`EFFORT_RE`、`normalizeEffort`），全面支援原生繁中／簡中思考強度詞（`低`、`中`、`中等`、`高`、`極高`、`超高`、`特高`、`標準`、`最大`、`無`）與全形括號 `（）`，並維持 `data-model-base` / `data-effort` / `data-model-label` 屬性優先解析。
+
 ## `v1.8.4` — 2026-12-21
 ### Fixed
 - **徹底修復 Antigravity `v2.41.1` Base UI 模型選單自動切換失效與卡在開啟視窗之問題（實機編譯碼逆向分析＋7/7 Chromium E2E 驗證通過）**：
